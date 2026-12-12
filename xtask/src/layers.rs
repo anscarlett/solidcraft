@@ -56,6 +56,9 @@ pub const TABLE: &[(&str, Class)] = &[
     ("solidcraft", Class::Exempt),
     ("cli", Class::Exempt),
     ("web", Class::Exempt),
+    // the standalone-on-device Steam Frame VR front end (OpenXR + wgpu/ash); needs wgpu below
+    // L5, which no Layer/Standalone class permits, so it's exempt like the other apps
+    ("vr", Class::Exempt),
     ("xtask", Class::Exempt),
 ];
 

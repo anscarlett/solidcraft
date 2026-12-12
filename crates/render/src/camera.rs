@@ -511,9 +511,61 @@ impl Camera {
     }
 }
 
+/// Off-axis perspective projection from one eye's field of view, given as the four edge angles
+/// a head-mounted display reports per eye (`angle_left`/`angle_down` negative, `angle_right`/
+/// `angle_up` positive, radians from the forward axis) — to clip space (wgpu style, depth
+/// 0..1). A free function rather than a [`Camera`] method: the eye's view comes from head
+/// tracking, not from `Camera`'s yaw/pitch/distance orbit model. The symmetric case
+/// (`angle_left == -angle_right`, `angle_down == -angle_up`) has no skew term and reduces to the
+/// same formula as [`Camera::proj`].
+pub fn asymmetric_proj(angle_left: f64, angle_right: f64, angle_up: f64, angle_down: f64, near: f64, far: f64) -> Mat4 {
+    let (n, f) = (near, far.max(near + 1e-6));
+    let (l, r, t, b) = (angle_left.tan(), angle_right.tan(), angle_up.tan(), angle_down.tan());
+    let (w, h) = ((r - l), (t - b));
+    let (w, h) = (if w.is_finite() && w.abs() > 1e-9 { w } else { 1.0 }, if h.is_finite() && h.abs() > 1e-9 { h } else { 1.0 });
+    Mat4([[2.0 / w, 0.0, 0.0, 0.0], [0.0, 2.0 / h, 0.0, 0.0], [(r + l) / w, (t + b) / h, f / (n - f), -1.0], [0.0, 0.0, n * f / (n - f), 0.0]])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A symmetric field of view (equal angles either side of the forward axis) has no skew
+    /// term and matches [`Camera::proj`]'s formula for the same vertical FOV and aspect.
+    #[test]
+    fn asymmetric_proj_with_equal_angles_matches_camera_proj() {
+        let (near, far) = (0.1, 100.0);
+        for fov in [0.4_f64, 1.0, 1.8] {
+            let aspect = 1.6;
+            let half_v = fov * 0.5;
+            let half_h = (half_v.tan() * aspect).atan();
+            let cam = Camera { fov, ..Camera::default() };
+            let expected = cam.proj(aspect, near, far);
+            let got = asymmetric_proj(-half_h, half_h, half_v, -half_v, near, far);
+            for c in 0..4 {
+                for r in 0..4 {
+                    assert!((expected.0[c][r] - got.0[c][r]).abs() < 1e-9, "fov {fov}, col {c}, row {r}: {expected:?} vs {got:?}");
+                }
+            }
+        }
+    }
+
+    /// An off-axis eye still maps its own frustum edges to the clip-space edges (±1 after the
+    /// perspective divide), the way a symmetric projection maps the screen edges.
+    #[test]
+    fn asymmetric_proj_maps_frustum_edges_to_clip_space_edges() {
+        let (near, far) = (0.1, 100.0);
+        let (l, r, u, d) = (-0.5_f64, 0.7_f64, 0.6_f64, -0.4_f64);
+        let proj = asymmetric_proj(l, r, u, d, near, far);
+        for (angle_x, angle_y, expect_x, expect_y) in [(l, d, -1.0, -1.0), (r, u, 1.0, 1.0), (l, u, -1.0, 1.0), (r, d, 1.0, -1.0)] {
+            let depth = -near; // a point on the near plane, in the direction of this corner
+            let p = Vec3::new(depth.abs() * angle_x.tan(), depth.abs() * angle_y.tan(), depth);
+            let c = proj.apply(p);
+            assert!(c[3].abs() > 1e-9, "{p:?} -> {c:?}");
+            let (x, y) = (c[0] / c[3], c[1] / c[3]);
+            assert!((x - expect_x).abs() < 1e-6 && (y - expect_y).abs() < 1e-6, "{p:?} -> ({x}, {y}), expected ({expect_x}, {expect_y})");
+        }
+    }
 
     /// Orbiting about a point keeps it on its pixel, with and without perspective and roll.
     #[test]

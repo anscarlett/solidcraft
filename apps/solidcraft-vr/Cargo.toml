@@ -1,0 +1,44 @@
+[package]
+name = "solidcraft-vr"
+description = "SolidCraft standalone VR front end for Valve Steam Frame (OpenXR)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# The workspace lints, except unsafe_code: denied, not forbidden, so that
+# src/xr/vulkan_interop.rs (sharing a Vulkan instance/device between the OpenXR runtime and
+# wgpu) and two leaf calls in src/xr/session.rs (openxr::Entry::load, Session::create_session)
+# can allow it: none has a safe API. Keep the rest in sync with [workspace.lints].
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+too_many_arguments = "allow"
+type_complexity = "allow"
+neg_cmp_op_on_partial_ord = "allow"
+
+[[bin]]
+name = "solidcraft-vr"
+path = "src/main.rs"
+
+[dependencies]
+solidcraft-engine = { workspace = true }
+solidcraft-render = { workspace = true }
+solidcraft-gpu = { workspace = true }
+solidcraft-geom = { workspace = true }
+log = { workspace = true }
+
+# OpenXR (MIT OR Apache-2.0): the Steam Frame's on-device runtime is reached through the
+# standard OpenXR loader, found at /opt/steamvr/bin/linuxarm64/libopenxr_loader.so on-device.
+openxr = "0.21"
+# The same Vulkan backend wgpu already uses (crates/gpu): shared with the OpenXR runtime so one
+# GPU device drives both (src/openxr/vulkan_interop.rs). Version pinned to match wgpu-hal's own
+# `ash` dependency so there is one Vulkan binding in the build, not two.
+ash = "0.38"
+# wgpu's Vulkan backend, for wrapping the shared Vulkan instance/device/images as ordinary wgpu
+# types (`Instance::from_hal`, `Device::create_texture_from_hal`, ...).
+wgpu-hal = { version = "30", default-features = false, features = ["vulkan"] }
+wgpu = { workspace = true }
