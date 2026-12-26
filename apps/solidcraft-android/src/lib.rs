@@ -54,6 +54,9 @@ fn android_main(android: android_activity::AndroidApp) {
             solidcraft_ui_egui::fonts::setup_fonts(&cc.egui_ctx);
             let mut app = SolveApp::new(Session::default(), Services::default());
             solidcraft_ui_egui::prefs::apply_new_design(&mut app);
+            // A phone has no mouse, and nothing saves this setting yet: one finger orbits, two pan
+            // and pinch-zoom, and a finger held still and then dragged draws a selection box.
+            app.preferences.touchscreen_navigation = true;
             if let Some(rs) = &cc.wgpu_render_state {
                 install_viewport(&mut app, rs);
             }
