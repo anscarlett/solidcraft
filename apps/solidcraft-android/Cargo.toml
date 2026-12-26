@@ -1,0 +1,56 @@
+[package]
+name = "solidcraft-android"
+description = "SolidCraft on Android (experimental)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# No `[lints] workspace = true`: the Android entry point needs `#[unsafe(no_mangle)]`.
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+solidcraft-engine = { workspace = true, features = ["solidcore", "mesh-convert", "cadir"] }
+solidcraft-engine-app = { workspace = true, features = ["solidcore"] }
+# No default features: an unofficial build sends no usage statistics.
+solidcraft-ui-egui = { workspace = true, features = ["solidcore"] }
+solidcraft-look = { workspace = true }
+eframe = { workspace = true, features = ["android-native-activity", "default_fonts", "wgpu"] }
+egui = { workspace = true }
+android-activity = "0.6"
+android_logger = "0.15.1"
+log = { workspace = true }
+
+[package.metadata.android]
+package = "io.github.anscarlett.solidcraft"
+apk_name = "solidcraft"
+build_targets = ["aarch64-linux-android"]
+
+[package.metadata.android.sdk]
+min_sdk_version = 29
+
+[package.metadata.android.application]
+label = "SolidCraft"
+has_code = false
+
+[[package.metadata.android.application.activity]]
+name = "android.app.NativeActivity"
+exported = true
+config_changes = "orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|density|uiMode"
+
+[[package.metadata.android.application.activity.meta_data]]
+name = "android.app.lib_name"
+value = "solidcraft_android"
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.MAIN"]
+categories = ["android.intent.category.LAUNCHER"]
+
+
+# A development key with a public password, committed so that each CI build installs over the
+# last one. Never use it for distribution.
+[package.metadata.android.signing.release]
+path = "dev.keystore"
+keystore_password = "android"
