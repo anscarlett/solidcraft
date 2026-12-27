@@ -1,0 +1,39 @@
+name: Android APK
+
+on:
+  push:
+    branches: [android-apk]
+    paths-ignore: ['.github/workflows/**']
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # The toolchain is the one rust-toolchain.toml pins.
+      - name: Add the Android target
+        run: rustup target add aarch64-linux-android
+
+      - name: Install cargo-apk2
+        run: cargo install cargo-apk2 --version 1.7.0 --locked
+
+      - name: Build APK
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          cargo apk2 build -p solidcraft-android --release
+
+      - name: Report the packaged name and icon
+        run: |
+          aapt2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
+          info="$("$aapt2" dump badging target/release/apk/solidcraft.apk | grep -E "^(application|launchable-activity)")"
+          echo "$info"
+          echo "::notice title=APK name and icon::${info//$'\n'/%0A}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          # One file, not zipped: the download is the APK itself, and `name` would be ignored.
+          archive: false
+          path: target/release/apk/solidcraft.apk
+          if-no-files-found: error
