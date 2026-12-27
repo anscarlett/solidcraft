@@ -3,6 +3,7 @@ name: Android APK
 on:
   push:
     branches: [android-apk]
+    paths-ignore: ['.github/workflows/**']
   workflow_dispatch:
 
 jobs:

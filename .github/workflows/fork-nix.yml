@@ -1,0 +1,25 @@
+# Fork only: checks that the flake package builds. Not for upstream.
+name: Fork Nix
+
+on:
+  push:
+    branches: [main, android-apk]
+  workflow_dispatch:
+
+concurrency:
+  group: fork-nix-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  nix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: cachix/install-nix-action@v32.1.0
+        with:
+          github_access_token: ${{ github.token }}
+      - run: nix build .#solidcraft --print-build-logs
