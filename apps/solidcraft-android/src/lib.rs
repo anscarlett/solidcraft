@@ -2,6 +2,9 @@
 //! which would replace the `ui` call in [`Shell`].
 #![cfg(target_os = "android")]
 
+mod crash_report;
+
+use crash_report::CrashReport;
 use eframe::egui;
 use solidcraft_engine::Session;
 use solidcraft_ui_egui::{Services, SolveApp};
@@ -11,15 +14,18 @@ const DEPTH_BITS: u8 = 24;
 
 struct Shell {
     app: SolveApp,
+    crash: CrashReport,
 }
 
 impl eframe::App for Shell {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.crash.watch_focus(ctx);
         self.app.logic(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.app.ui(ui);
+        self.crash.show(ui.ctx());
     }
 }
 
@@ -35,9 +41,7 @@ fn install_viewport(app: &mut SolveApp, rs: &eframe::egui_wgpu::RenderState) {
 
 #[unsafe(no_mangle)]
 fn android_main(android: android_activity::AndroidApp) {
-    android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
-    // Stderr goes nowhere on Android, so panics are written to logcat.
-    std::panic::set_hook(Box::new(|info| log::error!("panic: {info}\n{}", std::backtrace::Backtrace::force_capture())));
+    let crash = CrashReport::install(android.internal_data_path());
     solidcraft_engine_app::install();
     solidcraft_engine::kernel::start();
     solidcraft_engine::kernel::rigor::follow_designs();
@@ -62,7 +66,7 @@ fn android_main(android: android_activity::AndroidApp) {
             if let Some(rs) = &cc.wgpu_render_state {
                 install_viewport(&mut app, rs);
             }
-            Ok(Box::new(Shell { app }))
+            Ok(Box::new(Shell { app, crash }))
         }),
     );
     if let Err(e) = run {
