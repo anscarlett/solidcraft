@@ -10012,3 +10012,7 @@ dependencies = [
  "syn 3.0.6",
  "winnow 1.0.4",
 ]
+
+[[patch.unused]]
+name = "android-activity"
+version = "0.6.2"

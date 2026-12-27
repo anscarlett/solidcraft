@@ -36,6 +36,8 @@ fn install_viewport(app: &mut SolveApp, rs: &eframe::egui_wgpu::RenderState) {
 #[unsafe(no_mangle)]
 fn android_main(android: android_activity::AndroidApp) {
     android_logger::init_once(android_logger::Config::default().with_max_level(log::LevelFilter::Info));
+    // Stderr goes nowhere on Android, so panics are written to logcat.
+    std::panic::set_hook(Box::new(|info| log::error!("panic: {info}\n{}", std::backtrace::Backtrace::force_capture())));
     solidcraft_engine_app::install();
     solidcraft_engine::kernel::start();
     solidcraft_engine::kernel::rigor::follow_designs();
