@@ -19,7 +19,22 @@ jobs:
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v7.0.1
+      # rustc was killed by a signal compiling solidcraft-engine; memory is the suspect.
+      - name: Add swap
+        run: |
+          sudo fallocate -l 8G /nix-swap
+          sudo chmod 600 /nix-swap
+          sudo mkswap /nix-swap
+          sudo swapon /nix-swap
+          free -h
+          df -h /
       - uses: cachix/install-nix-action@v32.1.0
         with:
           github_access_token: ${{ github.token }}
       - run: nix build .#solidcraft --print-build-logs
+      - name: Why was the compiler killed?
+        if: failure()
+        run: |
+          sudo dmesg | grep -iE "out of memory|oom-kill|killed process|segfault" || echo "no OOM or segfault in the kernel log"
+          free -h
+          df -h /
