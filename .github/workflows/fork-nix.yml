@@ -16,7 +16,7 @@ permissions:
 jobs:
   nix:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v7.0.1
       # rustc was killed by a signal compiling solidcraft-engine; memory is the suspect.
@@ -31,7 +31,8 @@ jobs:
       - uses: cachix/install-nix-action@v32.1.0
         with:
           github_access_token: ${{ github.token }}
-      - run: nix build .#solidcraft --print-build-logs
+      # Two cores: with all of them the runner ran out of room and was lost.
+      - run: nix build .#solidcraft --print-build-logs --cores 2 --max-jobs 1
       - name: Why was the compiler killed?
         if: failure()
         run: |
