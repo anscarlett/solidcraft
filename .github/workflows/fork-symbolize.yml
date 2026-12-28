@@ -1,0 +1,27 @@
+# Temporary, fork only: rebuilds 343dfecd's library and names the addresses from a phone crash.
+name: Fork symbolize
+
+on:
+  push:
+    branches: [android-symbolize]
+
+jobs:
+  symbolize:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add aarch64-linux-android
+      - run: cargo install cargo-apk2 --version 1.7.0 --locked
+      - name: Build as for the APK
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          cargo apk2 build -p solidcraft-android --release
+      - name: Name the addresses
+        run: |
+          bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          for so in $(find target/aarch64-linux-android/release -name 'libsolidcraft_android*.so'); do
+            echo "== $so"
+            "$bin/llvm-readelf" -S "$so" | grep -E "debug_line|symtab" || echo "no line tables"
+            "$bin/llvm-addr2line" -Cfipa -e "$so" 0x14bbed10 0x14bb9f00 0x14ba5380 0xe633ca8 0xf100f04 0x1033a26c 0x101cf55c 0x12e86ab8 0x12c892ac 0x12c93aec 0x12e926e0 | tee frames.txt
+          done
+          echo "::notice title=frames::$(cut -c1-300 frames.txt | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
