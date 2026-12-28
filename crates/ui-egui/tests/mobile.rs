@@ -17,7 +17,7 @@ fn phone() -> Harness {
 }
 
 fn drag(h: &mut Harness, from: egui::Pos2, by: egui::Vec2) {
-    h.step(&json!({"drag": {"from": [from.x, from.y], "to": [from.x + by.x, from.y + by.y]}})).unwrap();
+    h.step(&json!({"drag": [[from.x, from.y], [from.x + by.x, from.y + by.y]]})).unwrap();
     h.frames(3);
 }
 
@@ -33,7 +33,7 @@ fn swipes_from_three_edges_open_their_bars_and_a_tap_closes_them() {
         drag(&mut h, from, by);
         assert_eq!(h.app.mobile.open, Some(bar));
         let tap = if bar == Bar::Bottom { pos2(206.0, 150.0) } else { pos2(390.0, 700.0) };
-        h.step(&json!({"click": {"at": [tap.x, tap.y]}})).unwrap();
+        h.step(&json!({"click": [tap.x, tap.y]})).unwrap();
         h.frames(3);
         assert_eq!(h.app.mobile.open, None, "{bar:?} stayed open");
     }
