@@ -10,9 +10,10 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     env:
-      # Test builds trade some speed in the app for a shorter wait: no LTO, more parallel codegen.
+      # Test builds trade some speed in the app for a shorter wait: no LTO.
       CARGO_PROFILE_RELEASE_LTO: "off"
-      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
+      # With a job per core the runner ran out of room compiling the big crates and was lost.
+      CARGO_BUILD_JOBS: "2"
     steps:
       - uses: actions/checkout@v7
 
@@ -22,12 +23,23 @@ jobs:
 
       # Keeps compiled dependencies between runs; the workspace's own crates are still rebuilt.
       - uses: Swatinem/rust-cache@v2.9.2
+        with:
+          cache-on-failure: true
 
       - name: Install cargo-apk2
         run: cargo install cargo-apk2 --version 1.7.0 --locked
 
       - name: Add the standard library's source, to rebuild it
         run: rustup component add rust-src
+
+      - name: Add swap
+        run: |
+          sudo fallocate -l 8G /apk-swap
+          sudo chmod 600 /apk-swap
+          sudo mkswap /apk-swap
+          sudo swapon /apk-swap
+          free -h
+          df -h /
 
       - name: Build APK
         # Rust's Android target gives every thread_local its own pthread key. Android has about 128
@@ -40,6 +52,10 @@ jobs:
           RUSTFLAGS: "-Zhas-thread-local=yes -Ztls-model=global-dynamic"
         run: |
           export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
+          # Memory in the log once a minute, so a lost runner leaves evidence.
+          (while sleep 60; do free -m | awk 'NR>1 {printf "%s used %s of %s MB; ", $1, $3, $2} END {print ""}'; done) &
+          monitor=$!
+          trap 'kill "$monitor"' EXIT
           cargo apk2 build -p solidcraft-android --release
 
       - name: Check the library uses native thread-locals
