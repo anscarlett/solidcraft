@@ -3,7 +3,7 @@ name: Fork web
 
 on:
   push:
-    branches: [main, android-apk]
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
