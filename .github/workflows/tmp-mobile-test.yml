@@ -15,14 +15,13 @@ jobs:
           sudo fallocate -l 8G /swap2 && sudo chmod 600 /swap2 && sudo mkswap /swap2 && sudo swapon /swap2
           sudo apt-get update
           sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev libasound2-dev libudev-dev
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - name: Swipe tests
-        run: cargo test -j2 --profile ci -p solidcraft-ui-egui --features solidcore --test mobile_only
-      - name: Repo checks
-        if: ${{ !cancelled() }}
-        run: |
-          cargo xtask ui-containers
-          cargo xtask lists
-          cargo xtask layers
-      - name: Lint
-        if: ${{ !cancelled() }}
-        run: cargo clippy -j2 --profile ci -p solidcraft-ui-egui --features solidcore --lib -- -D warnings
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
+        run: >
+          cargo test --config 'profile.dev.package."*".opt-level=0' --config 'profile.dev.opt-level=0'
+          -p solidcraft-ui-egui --features solidcore --test mobile_only
