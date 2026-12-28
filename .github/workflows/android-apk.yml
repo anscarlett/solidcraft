@@ -9,12 +9,19 @@ on:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      # Test builds trade some speed in the app for a shorter wait: no LTO, more parallel codegen.
+      CARGO_PROFILE_RELEASE_LTO: "off"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "256"
     steps:
       - uses: actions/checkout@v7
 
       # The toolchain is the one rust-toolchain.toml pins.
       - name: Add the Android target
         run: rustup target add aarch64-linux-android
+
+      # Keeps compiled dependencies between runs; the workspace's own crates are still rebuilt.
+      - uses: Swatinem/rust-cache@v2.9.2
 
       - name: Install cargo-apk2
         run: cargo install cargo-apk2 --version 1.7.0 --locked
