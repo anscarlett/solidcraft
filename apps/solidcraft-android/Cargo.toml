@@ -21,6 +21,7 @@ eframe = { workspace = true, features = ["android-native-activity", "default_fon
 egui = { workspace = true }
 android-activity = "0.6"
 android_logger = "0.15.1"
+jni = "0.22.5"
 log = { workspace = true }
 
 [package.metadata.android]

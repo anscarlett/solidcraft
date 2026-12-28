@@ -3,6 +3,8 @@
 #![cfg(target_os = "android")]
 
 mod crash_report;
+mod exit_info;
+mod tombstone;
 
 use crash_report::CrashReport;
 use eframe::egui;
@@ -19,7 +21,6 @@ struct Shell {
 
 impl eframe::App for Shell {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.crash.watch_focus(ctx);
         self.app.logic(ctx);
     }
 
@@ -41,7 +42,9 @@ fn install_viewport(app: &mut SolveApp, rs: &eframe::egui_wgpu::RenderState) {
 
 #[unsafe(no_mangle)]
 fn android_main(android: android_activity::AndroidApp) {
-    let crash = CrashReport::install(android.internal_data_path());
+    // SAFETY: the process's own JVM and activity, which outlive `android_main`.
+    let exit = unsafe { exit_info::last_exit(android.vm_as_ptr(), android.activity_as_ptr()) };
+    let crash = CrashReport::install(android.internal_data_path(), exit);
     solidcraft_engine_app::install();
     solidcraft_engine::kernel::start();
     solidcraft_engine::kernel::rigor::follow_designs();
@@ -51,7 +54,12 @@ fn android_main(android: android_activity::AndroidApp) {
     solidcraft_ui_egui::navigation_slots::install();
 
     // The window's pass has no depth buffer: the scene has its own (`install_viewport`).
-    let options = eframe::NativeOptions { android_app: Some(android), depth_buffer: 0, ..Default::default() };
+    let mut options = eframe::NativeOptions { android_app: Some(android), depth_buffer: 0, ..Default::default() };
+    if crash.use_gl()
+        && let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut options.wgpu_options.wgpu_setup
+    {
+        setup.instance_descriptor.backends = eframe::wgpu::Backends::GL;
+    }
     let run = eframe::run_native(
         "SolidCraft",
         options,
