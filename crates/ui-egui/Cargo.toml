@@ -175,3 +175,7 @@ path = "tests/integration.rs"
 name = "ui_modules"
 harness = false
 required-features = ["bench-support"]
+
+[[test]]
+name = "mobile_only"
+path = "tests/mobile.rs"

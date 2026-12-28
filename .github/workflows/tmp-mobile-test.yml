@@ -1,0 +1,28 @@
+# Temporary: runs the mobile UI tests on the fork. The branch is deleted afterwards.
+name: tmp-mobile-test
+on:
+  push:
+    branches: [test-mobile]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swap and system libraries
+        run: |
+          sudo fallocate -l 8G /swap2 && sudo chmod 600 /swap2 && sudo mkswap /swap2 && sudo swapon /swap2
+          sudo apt-get update
+          sudo apt-get install -y libxkbcommon-dev libwayland-dev libgtk-3-dev libasound2-dev libudev-dev
+      - name: Swipe tests
+        run: cargo test -j2 --profile ci -p solidcraft-ui-egui --features solidcore --test mobile_only
+      - name: Repo checks
+        if: ${{ !cancelled() }}
+        run: |
+          cargo xtask ui-containers
+          cargo xtask lists
+          cargo xtask layers
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: cargo clippy -j2 --profile ci -p solidcraft-ui-egui --features solidcore --lib -- -D warnings
