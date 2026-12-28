@@ -27,6 +27,7 @@ log = { workspace = true }
 [package.metadata.android]
 package = "io.github.anscarlett.solidcraft"
 apk_name = "solidcraft"
+kotlin_sources = "kotlin"
 resources = "res"
 build_targets = ["aarch64-linux-android"]
 
@@ -36,10 +37,10 @@ min_sdk_version = 29
 [package.metadata.android.application]
 label = "SolidCraft"
 icon = "@mipmap/ic_launcher"
-has_code = false
+has_code = true
 
 [[package.metadata.android.application.activity]]
-name = "android.app.NativeActivity"
+name = "io.github.anscarlett.solidcraft.MainActivity"
 label = "SolidCraft"
 exported = true
 config_changes = "orientation|keyboardHidden|screenSize|screenLayout|smallestScreenSize|density|uiMode"

@@ -204,6 +204,7 @@ mod menu_tests;
 pub(crate) mod mesh_lod;
 pub mod mesh_units;
 pub mod messages;
+pub mod mobile;
 pub(crate) mod model_annotations;
 pub(crate) mod model_gdt;
 pub(crate) mod model_notes;
@@ -1389,6 +1390,8 @@ pub struct SolveApp {
     pub flat_view: dialogs_sheet::FlatView,
     /// The start page.
     pub home: home::HomeState,
+    /// The mobile interface (fork), in place of the desktop one.
+    pub mobile: mobile::State,
     /// The parts library panel's folder listing and pictures.
     pub parts_library: parts_library::LibraryState,
     /// The 3D mouse: which device, its reading, and the calibration window.
@@ -1727,6 +1730,7 @@ impl SolveApp {
             embedded: false,
             embed_editor: false,
             home: home::HomeState::default(),
+            mobile: mobile::State::detect(),
             parts_library: parts_library::LibraryState::default(),
             space_mouse: Default::default(),
             pen_offer: Default::default(),
@@ -6236,7 +6240,7 @@ impl SolveApp {
             insert_design_options::show(self, ui.ctx());
             return;
         }
-        if !self.embedded && !self.embed_editor {
+        if !self.embedded && !self.embed_editor && !self.mobile.on {
             toolbar::app_bar(self, ui);
         }
         app_bar_custom::shield(self, ui.ctx());
@@ -6313,7 +6317,11 @@ impl SolveApp {
         // Populate expression completions before dialogs/editors draw only when a focused box is
         // actively receiving identifier-editing input (#24011).
         params_dialog::publish_if_typing(self, ui.ctx());
-        self.universal_workspace_ui(ui);
+        if self.mobile.on {
+            mobile::workspace(self, ui);
+        } else {
+            self.universal_workspace_ui(ui);
+        }
         semantic_content::finalize(self, ui.ctx());
         browser::editors(self, ui);
         if render_workspace::active(self) {
@@ -6361,7 +6369,7 @@ impl SolveApp {
         // visible paint. Place independent controls and finish result navigation
         // against those footprints; the render domain stays unchanged.
         self.viewport.host_windows = ui_kit::Container::host_window_regions(ui.ctx());
-        if let Some(rect) = self.viewport.rect.filter(|rect| rect.is_positive() && rect.is_finite()) {
+        if let Some(rect) = self.viewport.rect.filter(|rect| rect.is_positive() && rect.is_finite() && !self.mobile.on) {
             if view_tiles::shown(self) {
                 view_tiles::card_controls(self, ui);
             }
@@ -6375,7 +6383,11 @@ impl SolveApp {
         crate::sketch_view::show_notice(self, ui);
         view_tiles::placement_overlay(self, ui.ctx());
         self.resolve_fit(ui.ctx());
-        panel_runtime::finish_app_host(self, ui);
+        if self.mobile.on {
+            mobile::show(self, ui.ctx());
+        } else {
+            panel_runtime::finish_app_host(self, ui);
+        }
         if view_tiles::focus_pressed(self) {
             ui.ctx().request_repaint();
         }
