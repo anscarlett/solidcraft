@@ -141,7 +141,8 @@ fn swiped(ctx: &egui::Context, id: (&str, &str), strip: Rect, along: impl Fn(Vec
         |ui| {
             let (rect, response) = ui.allocate_exact_size(strip.size(), Sense::drag());
             crate::scenario::publish_target(&format!("mobile:strip:{}", id.1), rect);
-            done = response.drag_stopped() && response.total_drag_delta().is_some_and(|delta| along(delta) >= SWIPE);
+            // Measured while the finger is down: egui has forgotten where it started once it lifts.
+            done = response.total_drag_delta().is_some_and(|delta| along(delta) >= SWIPE);
         },
     );
     done
