@@ -1,8 +1,9 @@
 //! The mobile interface (fork): the model fills the window, tools wait in bars that are swiped
 //! in from an edge, and only undo, redo and command search stay on screen.
 //!
-//! Bottom: tools. Left: model tree and history. Top: document and view actions. The right edge is
-//! not claimed yet, so Android's Back swipe still works there.
+//! Bottom: tools. Left: model tree and history. Top: document and view actions. Right: looking and
+//! measuring. Android's own edge gestures sit at the window's very edges, so every swipe may start
+//! a little way in, where a handle shows.
 
 use egui::{Color32, Id, Rect, Sense, Vec2, pos2, vec2};
 use solidcraft_engine::CommandSpec;
@@ -12,10 +13,9 @@ use crate::SolveApp;
 use crate::toolbar::FileAction;
 use crate::ui_kit::{self, Container, Surface};
 
-/// How far in from the left edge a swipe may start.
-const STRIP: f32 = 24.0;
-/// Android keeps the very top and bottom for its status bar and home gesture, so swipes there may
-/// start well inside the window, where a handle shows.
+/// How far in from each edge a swipe may start: past what Android keeps for its status bar, home
+/// gesture and Back swipe.
+const SIDE_STRIP: f32 = 56.0;
 const TOP_STRIP: f32 = 72.0;
 const BOTTOM_STRIP: f32 = 88.0;
 /// How far the buttons that stay sit above the bottom edge, clear of the home gesture.
@@ -31,16 +31,18 @@ pub enum Bar {
     Bottom,
     Left,
     Top,
+    Right,
 }
 
 impl Bar {
-    const ALL: [Bar; 3] = [Bar::Bottom, Bar::Left, Bar::Top];
+    const ALL: [Bar; 4] = [Bar::Bottom, Bar::Left, Bar::Top, Bar::Right];
 
     fn name(self) -> &'static str {
         match self {
             Bar::Bottom => "bottom",
             Bar::Left => "left",
             Bar::Top => "top",
+            Bar::Right => "right",
         }
     }
 
@@ -50,26 +52,30 @@ impl Bar {
             Bar::Bottom => -delta.y,
             Bar::Left => delta.x,
             Bar::Top => delta.y,
+            Bar::Right => -delta.x,
         }
     }
 
     fn strip(self, window: Rect) -> Rect {
+        // The side strips stop short of the top and bottom ones.
+        let (top, bottom) = (window.top() + TOP_STRIP, window.bottom() - BOTTOM_STRIP);
         match self {
-            Bar::Bottom => Rect::from_min_max(pos2(window.left(), window.bottom() - BOTTOM_STRIP), window.max),
-            Bar::Left => {
-                Rect::from_min_max(pos2(window.left(), window.top() + TOP_STRIP), pos2(window.left() + STRIP, window.bottom() - BOTTOM_STRIP))
-            }
-            Bar::Top => Rect::from_min_max(window.min, pos2(window.right(), window.top() + TOP_STRIP)),
+            Bar::Bottom => Rect::from_min_max(pos2(window.left(), bottom), window.max),
+            Bar::Top => Rect::from_min_max(window.min, pos2(window.right(), top)),
+            Bar::Left => Rect::from_min_max(pos2(window.left(), top), pos2(window.left() + SIDE_STRIP, bottom)),
+            Bar::Right => Rect::from_min_max(pos2(window.right() - SIDE_STRIP, top), pos2(window.right(), bottom)),
         }
     }
 
     /// Where to draw the handle that shows a swipe can start here, clear of Android's gestures.
-    fn handle(self, window: Rect) -> Option<Rect> {
-        let size = vec2(40.0, 4.0);
+    fn handle(self, window: Rect) -> Rect {
+        let (flat, upright) = (vec2(40.0, 4.0), vec2(4.0, 40.0));
+        let middle = window.center();
         match self {
-            Bar::Bottom => Some(Rect::from_center_size(pos2(window.center().x, window.bottom() - 64.0), size)),
-            Bar::Top => Some(Rect::from_center_size(pos2(window.center().x, window.top() + 48.0), size)),
-            Bar::Left => None,
+            Bar::Bottom => Rect::from_center_size(pos2(middle.x, window.bottom() - 64.0), flat),
+            Bar::Top => Rect::from_center_size(pos2(middle.x, window.top() + 48.0), flat),
+            Bar::Left => Rect::from_center_size(pos2(window.left() + 32.0, middle.y), upright),
+            Bar::Right => Rect::from_center_size(pos2(window.right() - 32.0, middle.y), upright),
         }
     }
 }
@@ -150,14 +156,12 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
 }
 
 /// Whether a drag from `strip` has travelled far enough in the direction `along` measures.
-fn swiped(ctx: &egui::Context, id: (&str, &str), strip: Rect, handle: Option<Rect>, along: impl Fn(Vec2) -> f32) -> bool {
+fn swiped(ctx: &egui::Context, id: (&str, &str), strip: Rect, handle: Rect, along: impl Fn(Vec2) -> f32) -> bool {
     let mut done = false;
     Container::new(ctx, Surface::Navigation).area(Id::unique(id)).order(egui::Order::Middle).fixed_pos(strip.min).fade_in(false).show(ctx, |ui| {
         let (rect, response) = ui.allocate_exact_size(strip.size(), Sense::drag());
         crate::scenario::publish_target(&format!("mobile:strip:{}", id.1), rect);
-        if let Some(handle) = handle {
-            ui.painter().rect_filled(handle, 2.0, ui.visuals().weak_text_color());
-        }
+        ui.painter().rect_filled(handle, 2.0, ui.visuals().weak_text_color());
         // Measured while the finger is down: egui has forgotten where it started once it lifts.
         done = response.total_drag_delta().is_some_and(|delta| along(delta) >= SWIPE);
     });
@@ -170,6 +174,7 @@ fn open_bar(app: &mut SolveApp, ctx: &egui::Context, window: Rect, bar: Bar) {
     let rect = match bar {
         Bar::Bottom => Rect::from_min_max(pos2(window.left(), window.bottom() - (window.height() * 0.5).min(300.0)), window.max),
         Bar::Left => Rect::from_min_size(window.min, vec2(side, window.height())),
+        Bar::Right => Rect::from_min_max(pos2(window.right() - side, window.top()), window.max),
         Bar::Top => Rect::from_min_size(window.min, vec2(window.width(), TOUCH + 2.0 * t.space_12)),
     };
     let container = Container::new(ctx, Surface::Navigation);
@@ -186,6 +191,7 @@ fn open_bar(app: &mut SolveApp, ctx: &egui::Context, window: Rect, bar: Bar) {
             Bar::Bottom => tools(app, &mut child),
             Bar::Left => tree(app, &mut child),
             Bar::Top => actions(app, &mut child),
+            Bar::Right => inspect(app, &mut child),
         }
     });
 }
@@ -250,6 +256,36 @@ fn tools(app: &mut SolveApp, ui: &mut egui::Ui) {
     egui::ScrollArea::vertical().id_salt(("mobile_tools", current)).show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             for command in &group.commands {
+                let enabled = crate::toolbar::can_start(app, &command.info(&app.session));
+                if tile(ui, app.tr_label(command.label), command.icon, command.id, enabled) {
+                    chosen = Some(command.id);
+                }
+            }
+        });
+    });
+    if let Some(id) = chosen {
+        app.mobile.open = None;
+        app.start(id);
+    }
+}
+
+/// Looking at the model and measuring it.
+fn inspect(app: &mut SolveApp, ui: &mut egui::Ui) {
+    const COMMANDS: [&str; 9] = [
+        "view.fit",
+        "view.home",
+        "view.top",
+        "view.normal_to",
+        "inspect.measure",
+        "inspect.section",
+        "inspect.center_of_mass",
+        "inspect.interference",
+        "ui.properties",
+    ];
+    let mut chosen = None;
+    egui::ScrollArea::vertical().id_salt("mobile_inspect").show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for command in COMMANDS.iter().filter_map(|id| solidcraft_engine::find_command(id)) {
                 let enabled = crate::toolbar::can_start(app, &command.info(&app.session));
                 if tile(ui, app.tr_label(command.label), command.icon, command.id, enabled) {
                     chosen = Some(command.id);
@@ -349,7 +385,7 @@ fn essentials(app: &mut SolveApp, ctx: &egui::Context, window: Rect) {
     }
     let t = Tokens::get();
     let size = vec2(3.0 * TOUCH + 2.0 * t.space_4 + 2.0 * t.space_4, TOUCH + 2.0 * t.space_4);
-    let rect = Rect::from_min_size(pos2(window.left() + STRIP, window.bottom() - ESSENTIALS_LIFT - size.y), size);
+    let rect = Rect::from_min_size(pos2(window.left() + Tokens::get().space_12, window.bottom() - ESSENTIALS_LIFT - size.y), size);
     let container = Container::new(ctx, Surface::Navigation);
     let frame = container.frame(ctx, t.overlay, crate::frame::Side::Right);
     container.area(Id::unique("sc_mobile_essentials")).order(egui::Order::Foreground).fixed_pos(rect.min).fade_in(false).show(ctx, |ui| {

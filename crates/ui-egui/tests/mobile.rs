@@ -22,27 +22,37 @@ fn drag(h: &mut Harness, from: egui::Pos2, by: egui::Vec2) {
 }
 
 #[test]
-fn swipes_from_three_edges_open_their_bars_and_a_tap_closes_them() {
+fn swipes_from_all_four_edges_open_their_bars_and_a_tap_closes_them() {
     let mut h = phone();
     for (bar, from, by) in [
         (Bar::Bottom, pos2(206.0, 870.0), vec2(0.0, -150.0)),
         (Bar::Left, pos2(8.0, 400.0), vec2(150.0, 0.0)),
         (Bar::Top, pos2(206.0, 8.0), vec2(0.0, 150.0)),
+        (Bar::Right, pos2(404.0, 400.0), vec2(-150.0, 0.0)),
     ] {
         assert_eq!(h.app.mobile.open, None);
         drag(&mut h, from, by);
         assert_eq!(h.app.mobile.open, Some(bar));
-        let tap = if bar == Bar::Bottom { pos2(206.0, 150.0) } else { pos2(390.0, 700.0) };
+        let tap = match bar {
+            Bar::Bottom => pos2(206.0, 150.0),
+            Bar::Right => pos2(20.0, 700.0),
+            Bar::Left | Bar::Top => pos2(390.0, 700.0),
+        };
         h.step(&json!({"click": [tap.x, tap.y]})).unwrap();
         h.frames(3);
         assert_eq!(h.app.mobile.open, None, "{bar:?} stayed open");
     }
 }
 
-/// Android takes swipes that start at the very top or bottom, so ones further in count too.
+/// Android takes swipes that start at the very edge, so ones further in count too.
 #[test]
 fn a_swipe_that_starts_clear_of_androids_gestures_opens_the_bar() {
-    for (bar, from, by) in [(Bar::Bottom, pos2(206.0, 828.0), vec2(0.0, -150.0)), (Bar::Top, pos2(206.0, 56.0), vec2(0.0, 150.0))] {
+    for (bar, from, by) in [
+        (Bar::Bottom, pos2(206.0, 828.0), vec2(0.0, -150.0)),
+        (Bar::Top, pos2(206.0, 56.0), vec2(0.0, 150.0)),
+        (Bar::Left, pos2(40.0, 400.0), vec2(150.0, 0.0)),
+        (Bar::Right, pos2(372.0, 400.0), vec2(-150.0, 0.0)),
+    ] {
         let mut h = phone();
         drag(&mut h, from, by);
         assert_eq!(h.app.mobile.open, Some(bar));
