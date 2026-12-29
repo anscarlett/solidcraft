@@ -29,6 +29,9 @@ struct State {
     surrender_before: Option<egui::SurrenderFocusOn>,
 }
 
+/// Frames a phone's pad can be away and come back where it was.
+const PAD_GAP: u8 = 4;
+
 fn state_id() -> egui::Id {
     egui::Id::unique("sc_touch_keyboard")
 }
@@ -89,8 +92,11 @@ pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
             ctx.output_mut(|o| o.ime = None);
         }
     }
-    if pad.is_none() {
+    app.mobile.pad_gap = if pad.is_some() { 0 } else { app.mobile.pad_gap.saturating_add(1) };
+    if app.mobile.pad_gap > PAD_GAP {
         app.mobile.pad_top = None;
+    } else if app.mobile.pad_top.is_some() && pad.is_none() {
+        ctx.request_repaint();
     }
     // While the pad shows, a press on it doesn't take the keyboard from the field; a press
     // anywhere else does, as egui's own rule would.
