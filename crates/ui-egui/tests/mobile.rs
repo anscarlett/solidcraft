@@ -328,9 +328,10 @@ fn a_pinned_bar_stays_open_beside_the_model() {
     assert_eq!(h.app.tool.as_ref().map(|t| t.pts.len()), Some(1));
     tap(&mut h, handle_at("mobile:action:select").expect("select"));
     assert!(h.app.tool.is_none());
-    let mut again = phone();
-    again.app.mobile.load(&h.app.mobile.saved_text());
-    assert!(again.app.mobile.pinned(Bar::Bottom));
+    let saved = h.app.mobile.saved_text();
     tap(&mut h, handle_at("mobile:action:pin:bottom").expect("pin"));
     assert!(!h.app.mobile.pinned(Bar::Bottom));
+    let mut again = phone();
+    again.app.mobile.load(&saved);
+    assert!(again.app.mobile.pinned(Bar::Bottom));
 }
