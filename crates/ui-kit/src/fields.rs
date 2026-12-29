@@ -3150,6 +3150,7 @@ pub fn placement_field(ui: &mut Ui, id: egui::Id, value: &mut String, hint: &str
     );
     ui.spacing_mut().interact_size.y = interact;
     super::text_menu::menu(ui, &mut response, value, super::text_menu::Field::LINE);
+    super::note_value_focus(ui.ctx(), &response);
     publish(ui, &response, egui::Role::TextInput);
     response.widget_info(|| {
         let mut info = egui::WidgetInfo::labeled(egui::Role::TextInput, ui.is_enabled(), solidcraft_ui_text::tr_label(hint));

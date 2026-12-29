@@ -1008,6 +1008,8 @@ fn boxes(app: &SolveApp, ui: &mut egui::Ui, proj: &Proj, t: &mut Tool) -> Option
         }
         crate::scenario::publish_count("arc_centre_guides", guides.len() as f64);
     }
+    // A finger on a box is how it is typed into: boxes that moved off it could never be tapped.
+    let pointer = ui.ctx().pointer_latest_pos().filter(|_| !app.mobile.on);
     let focus = std::mem::take(&mut t.dims_focus);
     // Egui processes ordinary Tab navigation before these floating text edits are drawn.
     // Remember the box that owned the keyboard and restore a focus within this tool after
@@ -1070,7 +1072,7 @@ fn boxes(app: &SolveApp, ui: &mut egui::Ui, proj: &Proj, t: &mut Tool) -> Option
     // those anchors when a border or panel leaves no room at the preferred position.
     let rectangle_positions = if matches!(t.cmd, "sketch.rectangle.two_point" | "sketch.rectangle.center" | "sketch.rectangle.rounded") {
         let anchors: Option<Vec<_>> = lv.iter().map(|(_, at)| proj.to_screen(plane.to_world(*at)).map(|p| p + vec2(-34.0, -11.0))).collect();
-        anchors.map(|anchors| rectangle_input_positions(&anchors, &sizes, view, ui.ctx().pointer_latest_pos()))
+        anchors.map(|anchors| rectangle_input_positions(&anchors, &sizes, view, pointer))
     } else {
         None
     };
@@ -1082,7 +1084,7 @@ fn boxes(app: &SolveApp, ui: &mut egui::Ui, proj: &Proj, t: &mut Tool) -> Option
             .unwrap_or_else(|| t.pts.iter().map(|p| p.0).chain(std::iter::once(e)).collect());
         let points: Vec<_> = corners.iter().filter_map(|p| proj.to_screen(plane.to_world(*p))).collect();
         let bounds = egui::Rect::from_points(&points);
-        bounds.is_finite().then(|| polygon_input_positions(bounds, &sizes, view, tk.space_8, ui.ctx().pointer_latest_pos()))
+        bounds.is_finite().then(|| polygon_input_positions(bounds, &sizes, view, tk.space_8, pointer))
     } else {
         None
     };
@@ -1092,7 +1094,7 @@ fn boxes(app: &SolveApp, ui: &mut egui::Ui, proj: &Proj, t: &mut Tool) -> Option
         .map(|i| {
             let (_, at) = lv.get(i).copied()?;
             let sp = proj.to_screen(plane.to_world(at))?;
-            Some(in_view(sp + vec2(-34.0, -11.0), view, ui.ctx().pointer_latest_pos()))
+            Some(in_view(sp + vec2(-34.0, -11.0), view, pointer))
         })
         .collect();
     let apart = apart(&anchored, view);
@@ -1106,7 +1108,7 @@ fn boxes(app: &SolveApp, ui: &mut egui::Ui, proj: &Proj, t: &mut Tool) -> Option
             if !start.is_finite() || !end.is_finite() || !(end - start).length().is_finite() {
                 return None;
             }
-            Some(line_inputs_off_pointer([start, end], &sizes, view, tk.space_8, ui.ctx().pointer_latest_pos()))
+            Some(line_inputs_off_pointer([start, end], &sizes, view, tk.space_8, pointer))
         })
     } else {
         None
@@ -1229,7 +1231,7 @@ fn boxes(app: &SolveApp, ui: &mut egui::Ui, proj: &Proj, t: &mut Tool) -> Option
                 .or(rectangle_positions.as_ref())
                 .and_then(|positions| positions.get(i).copied())
                 .or(apart.get(i).copied().flatten())
-                .unwrap_or_else(|| in_view(sp + vec2(-34.0, -11.0), view, ui.ctx().pointer_latest_pos()))
+                .unwrap_or_else(|| in_view(sp + vec2(-34.0, -11.0), view, pointer))
         });
         // Background: under Preferences and Report a bug (#9016), like canvas value boxes.
         Container::new(ui.ctx(), Surface::Canvas).area(egui::Id::unique(("sc_dim_area", i))).fixed_pos(pos).order(egui::Order::Background).show(
