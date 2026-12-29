@@ -125,7 +125,7 @@ fn select_puts_the_tool_down_and_the_drawer_brings_it_back() {
     tap(&mut h, handle_at("mobile:action:recent").expect("recent"));
     assert!(handle_at("mobile:action:sketch.circle.center").is_some());
     tap(&mut h, handle_at("mobile:action:sketch.rectangle.two_point").expect("rectangle"));
-    assert_eq!(h.app.tool.as_ref().map(|t| t.cmd.as_str()), Some("sketch.rectangle.two_point"));
+    assert_eq!(h.app.tool.as_ref().map(|t| t.cmd), Some("sketch.rectangle.two_point"));
     assert!(h.app.mobile.saved_text().ends_with("sketch.rectangle.two_point sketch.circle.center"));
 }
 
