@@ -9,15 +9,14 @@ import android.view.WindowInsetsController
 
 /**
  * The Rust app's activity, with what only the Android side can do: full screen, and keeping the
- * left edge for the app's swipe-in model tree instead of the system's Back swipe. The right edge
- * is left alone, so Back still works there.
+ * side edges for the app's swipe-in bars instead of the system's Back swipe.
  */
 class MainActivity : NativeActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
             fullScreen()
-            claimLeftEdge()
+            claimSideEdges()
         }
     }
 
@@ -38,11 +37,14 @@ class MainActivity : NativeActivity() {
         }
     }
 
-    private fun claimLeftEdge() {
+    private fun claimSideEdges() {
         val view = window.decorView
         view.post {
             val width = (32 * resources.displayMetrics.density).toInt()
-            view.systemGestureExclusionRects = listOf(Rect(0, 0, width, view.height))
+            view.systemGestureExclusionRects = listOf(
+                Rect(0, 0, width, view.height),
+                Rect(view.width - width, 0, view.width, view.height),
+            )
         }
     }
 }
