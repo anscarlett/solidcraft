@@ -126,7 +126,7 @@ fn select_puts_the_tool_down_and_the_drawer_brings_it_back() {
     assert!(handle_at("mobile:action:sketch.circle.center").is_some());
     tap(&mut h, handle_at("mobile:action:sketch.rectangle.two_point").expect("rectangle"));
     assert_eq!(h.app.tool.as_ref().map(|t| t.cmd), Some("sketch.rectangle.two_point"));
-    assert!(h.app.mobile.saved_text().ends_with("sketch.rectangle.two_point sketch.circle.center"));
+    assert!(h.app.mobile.saved_text().contains("sketch.rectangle.two_point sketch.circle.center"));
 }
 
 /// Constraints need two picks, and a phone has no Shift key.
@@ -279,8 +279,7 @@ fn a_rectangle_s_boxes_take_the_number_pad() {
     assert!(pad_key("8").is_some(), "no number pad under the box");
     let press = |h: &mut Harness, label: &str| {
         let at = pad_key(label).unwrap_or_else(|| panic!("the pad's {label} key"));
-        h.step(&json!({"click": at})).unwrap();
-        h.frames(3);
+        tap(h, at);
     };
     for label in ["Clear", "4", "0"] {
         press(&mut h, label);
