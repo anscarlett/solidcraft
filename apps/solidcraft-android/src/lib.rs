@@ -45,6 +45,11 @@ impl eframe::App for Shell {
         self.save_mobile(ctx);
     }
 
+    /// The keys the number pad and the key row press reach the app here, as on the desktop.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.app.raw_input_hook(raw);
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.app.ui(ui);
         self.crash.show(ui.ctx());

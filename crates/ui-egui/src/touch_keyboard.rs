@@ -43,7 +43,8 @@ pub(crate) fn allow(ctx: &egui::Context, id: egui::Id) {
 /// field that hasn't been tapped, while the app is used with a finger or a pen.
 pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
     let mut s = ctx.data(|data| data.get_temp::<State>(state_id())).unwrap_or_default();
-    let by_hand = matches!(app.pointers.latest(), Some((Source::Touch | Source::Pen, _)));
+    // A phone's host reports no pointer sources, and everything there is by hand.
+    let by_hand = app.mobile.on || matches!(app.pointers.latest(), Some((Source::Touch | Source::Pen, _)));
     let focused = ctx.memory(|memory| memory.focused());
     s.tapped = s.tapped.filter(|id| Some(*id) == focused);
     s.keyboard = s.keyboard.filter(|id| Some(*id) == focused);
@@ -58,7 +59,7 @@ pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
         }
         let wants_pad = s.tapped == Some(id) && s.keyboard != Some(id) && crate::ui_kit::focused_value_field(ctx) == Some(id);
         if let Some(field) = field.filter(|_| wants_pad) {
-            let (key, rect) = show_pad(ctx, field);
+            let (key, rect) = show_pad(app, ctx, field);
             pad = Some((rect, field));
             if key == Some(PadKey::Keyboard) {
                 s.keyboard = Some(id);
@@ -94,7 +95,7 @@ pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
 
 /// The pad under `field` (above it when there's no room below), kept on screen; the key tapped,
 /// and where the pad is.
-fn show_pad(ctx: &egui::Context, field: Rect) -> (Option<PadKey>, Rect) {
+fn show_pad(app: &mut SolveApp, ctx: &egui::Context, field: Rect) -> (Option<PadKey>, Rect) {
     let area = egui::Id::unique("sc_number_pad_area");
     let t = Tokens::get();
     let size = ctx.memory(|m| m.area_rect(area)).map_or(vec2(PAD_WIDTH, 8.0 * 44.0), |r| r.size());
@@ -107,7 +108,11 @@ fn show_pad(ctx: &egui::Context, field: Rect) -> (Option<PadKey>, Rect) {
         let frame = Container::popup_frame(ui.style()).fill(t.dialog_body).inner_margin(t.space_4);
         Container::show_backing(ui, frame, |ui| {
             ui.set_width(PAD_WIDTH);
-            crate::ui_kit::number_pad(ui).0
+            let key = crate::ui_kit::number_pad(ui).0;
+            if app.mobile.on {
+                crate::mobile::pad_extras(app, ui);
+            }
+            key
         })
         .inner
     });

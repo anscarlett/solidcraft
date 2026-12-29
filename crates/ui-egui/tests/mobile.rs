@@ -95,7 +95,7 @@ fn a_drag_away_from_the_tabs_opens_nothing() {
 #[test]
 fn only_the_essentials_stay_on_screen() {
     let mut h = phone();
-    for key in ["select", "undo", "redo", "search", "recent"] {
+    for key in ["select", "undo", "redo", "search", "recent", "keys"] {
         assert!(handle_at(&format!("mobile:action:{key}")).is_some(), "{key}");
     }
     // They lie over the bottom strip, and must still take a tap.
@@ -145,4 +145,47 @@ fn taps_add_to_the_selection_and_a_tap_on_nothing_clears_it() {
     assert_eq!(h.app.session.selection.len(), 2);
     tap(&mut h, pos2(206.0, 150.0));
     assert!(h.app.session.selection.is_empty());
+}
+
+#[test]
+fn the_key_row_latches_shift_and_deletes_the_selection() {
+    let mut h = phone();
+    h.step(&json!({"call": "sketch.create", "params": {"plane": "XY"}})).unwrap();
+    h.step(&json!({"call": "sketch.line", "params": {"points": [[-10.0, 10.0], [10.0, 10.0]]}})).unwrap();
+    h.step(&json!({"call": "view.fit"})).unwrap();
+    h.frames(30);
+    tap(&mut h, handle_at("mobile:action:keys").expect("keys"));
+    tap(&mut h, handle_at("mobile:action:shift").expect("shift"));
+    assert!(h.ctx.input(|i| i.modifiers.shift), "shift did not latch");
+    tap(&mut h, handle_at("mobile:action:shift").expect("shift"));
+    assert!(!h.ctx.input(|i| i.modifiers.shift), "shift stayed down");
+    h.step(&json!({"click": {"sketch": [4.0, 10.0]}})).unwrap();
+    h.frames(30);
+    assert_eq!(h.app.session.selection.len(), 1);
+    tap(&mut h, handle_at("mobile:action:delete").expect("delete"));
+    h.frames(10);
+    assert!(h.app.session.selection.is_empty(), "delete left it selected");
+}
+
+#[test]
+fn a_tapped_value_field_types_on_the_number_pad() {
+    let pad_key = |label: &str| {
+        let suffix = format!(":{label}");
+        solidcraft_ui_registry::handles("dialog:button:").into_iter().find(|(key, _)| key.ends_with(&suffix)).map(|(_, at)| at)
+    };
+    let mut h = phone();
+    h.step(&json!({"call": "sketch.create", "params": {"plane": "XY"}})).unwrap();
+    h.step(&json!({"call": "sketch.rectangle.two_point", "params": {"p0": [0, 0], "p1": [50, 30]}})).unwrap();
+    h.step(&json!({"call": "sketch.finish"})).unwrap();
+    h.step(&json!({"call": "view.fit"})).unwrap();
+    h.frames(10);
+    h.app.start("solid.extrude");
+    h.frames(8);
+    tap(&mut h, handle_at("dialog:Distance").expect("Distance"));
+    assert!(handle_at("mobile:pad:next").is_some(), "no Next under the pad");
+    for label in ["Clear", "1", "2"] {
+        tap(&mut h, pad_key(label).unwrap_or_else(|| panic!("the pad's {label} key")));
+    }
+    let typed = h.app.dialog.as_ref().is_some_and(|d| format!("{:?}", d.kind).contains("\"12\""));
+    assert!(typed, "the pad did not type");
 }
