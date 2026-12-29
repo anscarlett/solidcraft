@@ -136,6 +136,8 @@ pub struct State {
     pub locked: bool,
     /// Whether a number pad is docked at the top; unset while none shows.
     pub(crate) pad_top: Option<bool>,
+    /// Frames since a pad last showed: moving to the next field takes one or two without it.
+    pub(crate) pad_gap: u8,
     /// The tool group shown in the bottom bar.
     group: usize,
     /// The last tools used, newest first: in the model, then in a sketch.
