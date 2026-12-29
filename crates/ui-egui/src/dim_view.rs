@@ -2496,7 +2496,7 @@ fn edit_box(app: &mut SolveApp, ctx: &egui::Context) {
         let screen = ctx.content_rect();
         let key = egui::Id::unique(("sc_dim_dock", e.opened));
         let lower = anchor.y > screen.center().y;
-        crate::mobile::dock(screen, ctx.data_mut(|data| *data.get_temp_mut_or_insert_with(key, || lower)))
+        crate::mobile::dock(app.mobile.room(screen), ctx.data_mut(|data| *data.get_temp_mut_or_insert_with(key, || lower)))
     } else {
         (anchor, egui::Align2::LEFT_TOP)
     };

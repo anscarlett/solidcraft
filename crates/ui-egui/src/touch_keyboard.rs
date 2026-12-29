@@ -135,7 +135,7 @@ fn show_pad(app: &mut SolveApp, ctx: &egui::Context, field: Rect) -> (Option<Pad
     let (at, pivot) = if app.mobile.on {
         // A phone's pad stays put: the boxes it types into move as their values change.
         let top = *app.mobile.pad_top.get_or_insert(field.center().y > screen.center().y);
-        crate::mobile::dock(screen, top)
+        crate::mobile::dock(app.mobile.room(screen), top)
     } else {
         (Pos2::new(x, y), egui::Align2::LEFT_TOP)
     };
