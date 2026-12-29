@@ -114,7 +114,7 @@ fn tap(h: &mut Harness, at: egui::Pos2) {
 #[test]
 fn select_puts_the_tool_down_and_the_drawer_brings_it_back() {
     let mut h = phone();
-    h.step(&json!({"call": "sketch.create", "params": {"plane": "XY"}})).unwrap();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
     h.frames(3);
     h.app.start("sketch.rectangle.two_point");
     h.app.start("sketch.circle.center");
@@ -133,10 +133,10 @@ fn select_puts_the_tool_down_and_the_drawer_brings_it_back() {
 #[test]
 fn taps_add_to_the_selection_and_a_tap_on_nothing_clears_it() {
     let mut h = phone();
-    h.step(&json!({"call": "sketch.create", "params": {"plane": "XY"}})).unwrap();
-    h.step(&json!({"call": "sketch.line", "params": {"points": [[-10.0, 10.0], [10.0, 10.0]]}})).unwrap();
-    h.step(&json!({"call": "sketch.line", "params": {"points": [[-10.0, -10.0], [10.0, -10.0]]}})).unwrap();
-    h.step(&json!({"call": "view.fit"})).unwrap();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.app.run("sketch.line", json!({"points": [[-10.0, 10.0], [10.0, 10.0]]})).unwrap();
+    h.app.run("sketch.line", json!({"points": [[-10.0, -10.0], [10.0, -10.0]]})).unwrap();
+    h.call("ui.view", json!({"view": "fit"}));
     h.frames(30);
     for y in [10.0, -10.0] {
         h.step(&json!({"click": {"sketch": [4.0, y]}})).unwrap();
@@ -150,9 +150,9 @@ fn taps_add_to_the_selection_and_a_tap_on_nothing_clears_it() {
 #[test]
 fn the_key_row_latches_shift_and_deletes_the_selection() {
     let mut h = phone();
-    h.step(&json!({"call": "sketch.create", "params": {"plane": "XY"}})).unwrap();
-    h.step(&json!({"call": "sketch.line", "params": {"points": [[-10.0, 10.0], [10.0, 10.0]]}})).unwrap();
-    h.step(&json!({"call": "view.fit"})).unwrap();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.app.run("sketch.line", json!({"points": [[-10.0, 10.0], [10.0, 10.0]]})).unwrap();
+    h.call("ui.view", json!({"view": "fit"}));
     h.frames(30);
     tap(&mut h, handle_at("mobile:action:keys").expect("keys"));
     tap(&mut h, handle_at("mobile:action:shift").expect("shift"));
@@ -174,10 +174,10 @@ fn a_tapped_value_field_types_on_the_number_pad() {
         solidcraft_ui_registry::handles("dialog:button:").into_iter().find(|(key, _)| key.ends_with(&suffix)).map(|(_, at)| at)
     };
     let mut h = phone();
-    h.step(&json!({"call": "sketch.create", "params": {"plane": "XY"}})).unwrap();
-    h.step(&json!({"call": "sketch.rectangle.two_point", "params": {"p0": [0, 0], "p1": [50, 30]}})).unwrap();
-    h.step(&json!({"call": "sketch.finish"})).unwrap();
-    h.step(&json!({"call": "view.fit"})).unwrap();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.app.run("sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [50, 30]})).unwrap();
+    h.app.run("sketch.finish", json!({})).unwrap();
+    h.call("ui.view", json!({"view": "fit"}));
     h.frames(10);
     h.app.start("solid.extrude");
     h.frames(8);
