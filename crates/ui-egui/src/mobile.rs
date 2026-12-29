@@ -1,9 +1,12 @@
 //! The mobile interface (fork): the model fills the window, tools wait in bars that are swiped
-//! in from an edge, and only undo, redo and command search stay on screen.
+//! in from an edge. Select, undo, redo, command search and the last tools used stay on screen.
 //!
 //! Each edge has a thumb tab: pull it inward, or tap it, to open that edge's bar, and slide it
 //! along the edge to put it where the thumb rests. Bottom: tools. Left: model tree and history.
 //! Top: document and view actions. Right: looking and measuring.
+//!
+//! A phone has no Shift key, so a tap on geometry adds it to the selection or takes it out again
+//! (constraints need two picks), and a tap on empty space clears.
 
 use egui::{Color32, Id, Rect, Sense, Vec2, pos2, vec2};
 use solidcraft_engine::CommandSpec;
@@ -14,7 +17,9 @@ use crate::toolbar::FileAction;
 use crate::ui_kit::{self, Container, Surface};
 
 /// How far the buttons that stay sit above the bottom edge: clear of the bottom tab.
-const ESSENTIALS_LIFT: f32 = 96.0;
+const ESSENTIALS_LIFT: f32 = 72.0;
+/// How many tools the recent drawer holds.
+const RECENT: usize = 5;
 /// How far inward a finger must pull a tab before its bar opens.
 const SWIPE: f32 = 32.0;
 /// How far a finger moves before a tab decides whether it is being pulled or slid.
@@ -80,8 +85,8 @@ impl Bar {
         let at = (middle + offset * length).clamp(low, high);
         let (flat, upright) = (vec2(TAB, TOUCH), vec2(40.0, TAB));
         match self {
-            Bar::Bottom => Rect::from_center_size(pos2(at, window.bottom() - 64.0), flat),
-            Bar::Top => Rect::from_center_size(pos2(at, window.top() + 56.0), flat),
+            Bar::Bottom => Rect::from_center_size(pos2(at, window.bottom() - 40.0), flat),
+            Bar::Top => Rect::from_center_size(pos2(at, window.top() + 40.0), flat),
             Bar::Left => Rect::from_center_size(pos2(window.left() + 20.0, at), upright),
             Bar::Right => Rect::from_center_size(pos2(window.right() - 20.0, at), upright),
         }
@@ -116,6 +121,10 @@ pub struct State {
     grip: Option<(Bar, Grip)>,
     /// The tool group shown in the bottom bar.
     group: usize,
+    /// The last tools used, newest first: in the model, then in a sketch.
+    recent: [Vec<String>; 2],
+    /// Whether the recent drawer is out.
+    drawer: bool,
 }
 
 impl State {
@@ -125,20 +134,50 @@ impl State {
         Self { on, ..Self::default() }
     }
 
-    /// Where the tabs sit, for the host to save.
-    pub fn tabs_text(&self) -> String {
-        self.tabs.map(|offset| offset.to_string()).join(" ")
+    /// Where the tabs sit and the recent tools, for the host to save.
+    pub fn saved_text(&self) -> String {
+        let tabs = self.tabs.map(|offset| offset.to_string()).join(" ");
+        let [model, sketch] = &self.recent;
+        format!("{tabs}\n{}\n{}", model.join(" "), sketch.join(" "))
     }
 
-    /// Put the tabs back where [`State::tabs_text`] had them. Anything unreadable leaves a tab be.
-    pub fn load_tabs(&mut self, text: &str) {
-        for (tab, saved) in self.tabs.iter_mut().zip(text.split_whitespace()) {
+    /// Restore what [`State::saved_text`] had. Anything unreadable is left out.
+    pub fn load(&mut self, text: &str) {
+        let mut lines = text.lines();
+        for (tab, saved) in self.tabs.iter_mut().zip(lines.next().unwrap_or_default().split_whitespace()) {
             if let Ok(offset) = saved.parse::<f32>()
                 && offset.is_finite()
             {
                 *tab = offset.clamp(-0.5, 0.5);
             }
         }
+        for (recent, line) in self.recent.iter_mut().zip(lines) {
+            *recent = line.split_whitespace().filter(|id| solidcraft_engine::find_command(id).is_some()).take(RECENT).map(str::to_owned).collect();
+        }
+    }
+}
+
+/// Note that the tool `id` was started, for the recent drawer. Views, files and the interface's own
+/// commands aren't tools.
+pub(crate) fn used(app: &mut SolveApp, id: &str) {
+    if ["ui.", "view.", "file.", "edit.", "doc.", "select."].iter().any(|prefix| id.starts_with(prefix))
+        || solidcraft_engine::find_command(id).is_none()
+    {
+        return;
+    }
+    let [model, sketch] = &mut app.mobile.recent;
+    let recent = if app.session.active_sketch.is_some() { sketch } else { model };
+    recent.retain(|seen| seen != id);
+    recent.insert(0, id.to_owned());
+    recent.truncate(RECENT);
+}
+
+/// Put the running tool down, keeping what it drew; with none running, clear the selection.
+fn select(app: &mut SolveApp) {
+    if app.tool.is_some() {
+        crate::toolbar::finish_tool(app);
+    } else if let Err(why) = app.run("select.clear", serde_json::json!({})) {
+        app.set_status(why, true);
     }
 }
 
@@ -417,17 +456,17 @@ fn actions(app: &mut SolveApp, ui: &mut egui::Ui) {
     let mut done = false;
     egui::ScrollArea::horizontal().id_salt("mobile_actions").show(ui, |ui| {
         ui.horizontal(|ui| {
-            if icon(ui, "home", "Home", "home") {
+            if icon(ui, "home", "Home", "home", false) {
                 app.home.show(app.session.revision);
                 done = true;
             }
             for (name, art, id) in [("Fit", "fit", "view.fit"), ("Home View", "view_home", "view.home")] {
-                if icon(ui, art, name, id) {
+                if icon(ui, art, name, id, false) {
                     app.start(id);
                     done = true;
                 }
             }
-            if icon(ui, "settings", "Preferences", "settings") {
+            if icon(ui, "settings", "Preferences", "settings", false) {
                 crate::prefs::open_at(app, 0);
                 done = true;
             }
@@ -438,14 +477,23 @@ fn actions(app: &mut SolveApp, ui: &mut egui::Ui) {
     }
 }
 
-fn icon(ui: &mut egui::Ui, art: &str, name: &str, key: &str) -> bool {
+fn icon(ui: &mut egui::Ui, art: &str, name: &str, key: &str, lit: bool) -> bool {
     let t = Tokens::get();
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(TOUCH), Sense::click());
-    if response.hovered() {
+    if lit || response.hovered() {
         ui.painter().rect_filled(rect, t.radius_sm, t.hover);
     }
-    let art = find_icon(art);
-    crate::icons::paint_icon(ui.painter(), rect.shrink(t.space_12), art, 1.0);
+    if lit {
+        ui.painter().rect_stroke(rect, t.radius_sm, ui.visuals().selection.stroke, egui::StrokeKind::Inside);
+    }
+    if art == "recent" {
+        // No drawing of its own: three dots.
+        for x in [-10.0, 0.0, 10.0] {
+            ui.painter().circle_filled(rect.center() + vec2(x, 0.0), 3.0, ui.visuals().text_color());
+        }
+    } else {
+        crate::icons::paint_icon(ui.painter(), rect.shrink(t.space_12), find_icon(art), 1.0);
+    }
     let label = solidcraft_ui_text::tr_label(name);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     crate::scenario::publish_target(&format!("mobile:action:{key}"), rect);
@@ -461,29 +509,72 @@ fn find_icon(name: &str) -> &str {
     }
 }
 
-/// Undo, redo and command search: what stays on screen.
+/// Select, undo, redo, command search and the recent tools: what stays on screen.
 fn essentials(app: &mut SolveApp, ctx: &egui::Context, window: Rect) {
     if app.home.open {
         return;
     }
     let t = Tokens::get();
-    let size = vec2(3.0 * TOUCH + 2.0 * t.space_4 + 2.0 * t.space_4, TOUCH + 2.0 * t.space_4);
-    let rect = Rect::from_min_size(pos2(window.left() + Tokens::get().space_12, window.bottom() - ESSENTIALS_LIFT - size.y), size);
+    let size = strip_size(5);
+    let rect = Rect::from_min_size(pos2(window.left() + t.space_12, window.bottom() - ESSENTIALS_LIFT - size.y), size);
+    let recent: Vec<&'static CommandSpec> = app
+        .mobile
+        .recent
+        .get(usize::from(app.session.active_sketch.is_some()))
+        .into_iter()
+        .flatten()
+        .filter_map(|id| solidcraft_engine::find_command(id))
+        .collect();
+    strip(ctx, "sc_mobile_essentials", rect, |row| {
+        if icon(row, "select", "Select", "select", app.tool.is_none()) {
+            select(app);
+        }
+        if icon(row, "undo", "Undo", "undo", false) {
+            FileAction::Undo.run(app);
+        }
+        if icon(row, "redo", "Redo", "redo", false) {
+            FileAction::Redo.run(app);
+        }
+        if icon(row, "search", "Search commands", "search", false) {
+            app.start("ui.palette");
+        }
+        if icon(row, "recent", "Recent tools", "recent", app.mobile.drawer) {
+            app.mobile.drawer = !app.mobile.drawer;
+        }
+    });
+    if !app.mobile.drawer || recent.is_empty() {
+        return;
+    }
+    let size = strip_size(recent.len());
+    let drawer = Rect::from_min_size(pos2(rect.left(), rect.top() - t.space_4 - size.y), size);
+    strip(ctx, "sc_mobile_recent", drawer, |row| {
+        for command in recent {
+            let running = app.tool.as_ref().is_some_and(|tool| tool.cmd == command.id);
+            if icon(row, command.icon, command.label, command.id, running) {
+                app.mobile.drawer = false;
+                app.start(command.id);
+            }
+        }
+    });
+}
+
+/// The room a floating row of `buttons` takes.
+fn strip_size(buttons: usize) -> Vec2 {
+    let t = Tokens::get();
+    let count = buttons as f32;
+    vec2(count * TOUCH + (count - 1.0) * t.space_4 + 2.0 * t.space_4, TOUCH + 2.0 * t.space_4)
+}
+
+/// A floating row of buttons at `rect`.
+fn strip(ctx: &egui::Context, id: &str, rect: Rect, add: impl FnOnce(&mut egui::Ui)) {
+    let t = Tokens::get();
     let container = Container::new(ctx, Surface::Navigation);
     let frame = container.frame(ctx, t.overlay, crate::frame::Side::Right);
-    container.area(Id::unique("sc_mobile_essentials")).order(egui::Order::Foreground).fixed_pos(rect.min).fade_in(false).show(ctx, |ui| {
-        let (outer, _) = ui.allocate_exact_size(size, Sense::hover());
+    container.area(Id::unique(id)).order(egui::Order::Foreground).fixed_pos(rect.min).fade_in(false).show(ctx, |ui| {
+        let (outer, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
         Container::paint_frame(ui.painter(), frame, outer);
         let mut row = ui.new_child(egui::UiBuilder::new().max_rect(outer.shrink(t.space_4)).layout(egui::Layout::left_to_right(egui::Align::Center)));
         row.spacing_mut().item_spacing.x = t.space_4;
-        if icon(&mut row, "undo", "Undo", "undo") {
-            FileAction::Undo.run(app);
-        }
-        if icon(&mut row, "redo", "Redo", "redo") {
-            FileAction::Redo.run(app);
-        }
-        if icon(&mut row, "search", "Search commands", "search") {
-            app.start("ui.palette");
-        }
+        add(&mut row);
     });
 }
