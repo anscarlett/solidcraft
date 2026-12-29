@@ -278,6 +278,7 @@ pub(crate) fn pad_extras(app: &mut SolveApp, ui: &mut egui::Ui) -> Rect {
         let next = ui_kit::button(ui, solidcraft_ui_text::tr_label("Next"), ui_kit::Button::Normal);
         crate::scenario::publish_target("mobile:pad:next", next.rect);
         if next.clicked() {
+            crate::touch_keyboard::keep_for_next(ui.ctx());
             press(app, egui::Key::Tab);
         }
         if sketching {
