@@ -12,10 +12,14 @@ use crate::SolveApp;
 use crate::toolbar::FileAction;
 use crate::ui_kit::{self, Container, Surface};
 
-/// How far in from an edge a swipe may start.
+/// How far in from the left edge a swipe may start.
 const STRIP: f32 = 24.0;
-/// The bottom strip is taller, to reach above Android's home gesture.
-const BOTTOM_STRIP: f32 = 44.0;
+/// Android keeps the very top and bottom for its status bar and home gesture, so swipes there may
+/// start well inside the window, where a handle shows.
+const TOP_STRIP: f32 = 72.0;
+const BOTTOM_STRIP: f32 = 88.0;
+/// How far the buttons that stay sit above the bottom edge, clear of the home gesture.
+const ESSENTIALS_LIFT: f32 = 48.0;
 /// How far inward a finger must travel before the bar opens (or closes).
 const SWIPE: f32 = 32.0;
 /// A fingertip target.
@@ -52,8 +56,20 @@ impl Bar {
     fn strip(self, window: Rect) -> Rect {
         match self {
             Bar::Bottom => Rect::from_min_max(pos2(window.left(), window.bottom() - BOTTOM_STRIP), window.max),
-            Bar::Left => Rect::from_min_max(pos2(window.left(), window.top() + STRIP), pos2(window.left() + STRIP, window.bottom() - BOTTOM_STRIP)),
-            Bar::Top => Rect::from_min_max(window.min, pos2(window.right(), window.top() + STRIP)),
+            Bar::Left => {
+                Rect::from_min_max(pos2(window.left(), window.top() + TOP_STRIP), pos2(window.left() + STRIP, window.bottom() - BOTTOM_STRIP))
+            }
+            Bar::Top => Rect::from_min_max(window.min, pos2(window.right(), window.top() + TOP_STRIP)),
+        }
+    }
+
+    /// Where to draw the handle that shows a swipe can start here, clear of Android's gestures.
+    fn handle(self, window: Rect) -> Option<Rect> {
+        let size = vec2(40.0, 4.0);
+        match self {
+            Bar::Bottom => Some(Rect::from_center_size(pos2(window.center().x, window.bottom() - 64.0), size)),
+            Bar::Top => Some(Rect::from_center_size(pos2(window.center().x, window.top() + 48.0), size)),
+            Bar::Left => None,
         }
     }
 }
@@ -111,12 +127,12 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     }
     match app.mobile.open {
         None => {
-            essentials(app, ctx, window);
             for bar in Bar::ALL {
-                if swiped(ctx, ("sc_mobile_strip", bar.name()), bar.strip(window), |delta| bar.inward(delta)) {
+                if swiped(ctx, ("sc_mobile_strip", bar.name()), bar.strip(window), bar.handle(window), |delta| bar.inward(delta)) {
                     app.mobile.open = Some(bar);
                 }
             }
+            essentials(app, ctx, window);
         }
         Some(bar) => {
             // A tap or a drag on the model closes the bar, and doesn't reach the model.
@@ -134,17 +150,17 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
 }
 
 /// Whether a drag from `strip` has travelled far enough in the direction `along` measures.
-fn swiped(ctx: &egui::Context, id: (&str, &str), strip: Rect, along: impl Fn(Vec2) -> f32) -> bool {
+fn swiped(ctx: &egui::Context, id: (&str, &str), strip: Rect, handle: Option<Rect>, along: impl Fn(Vec2) -> f32) -> bool {
     let mut done = false;
-    Container::new(ctx, Surface::Navigation).area(Id::unique(id)).order(egui::Order::Foreground).fixed_pos(strip.min).fade_in(false).show(
-        ctx,
-        |ui| {
-            let (rect, response) = ui.allocate_exact_size(strip.size(), Sense::drag());
-            crate::scenario::publish_target(&format!("mobile:strip:{}", id.1), rect);
-            // Measured while the finger is down: egui has forgotten where it started once it lifts.
-            done = response.total_drag_delta().is_some_and(|delta| along(delta) >= SWIPE);
-        },
-    );
+    Container::new(ctx, Surface::Navigation).area(Id::unique(id)).order(egui::Order::Middle).fixed_pos(strip.min).fade_in(false).show(ctx, |ui| {
+        let (rect, response) = ui.allocate_exact_size(strip.size(), Sense::drag());
+        crate::scenario::publish_target(&format!("mobile:strip:{}", id.1), rect);
+        if let Some(handle) = handle {
+            ui.painter().rect_filled(handle, 2.0, ui.visuals().weak_text_color());
+        }
+        // Measured while the finger is down: egui has forgotten where it started once it lifts.
+        done = response.total_drag_delta().is_some_and(|delta| along(delta) >= SWIPE);
+    });
     done
 }
 
@@ -333,10 +349,10 @@ fn essentials(app: &mut SolveApp, ctx: &egui::Context, window: Rect) {
     }
     let t = Tokens::get();
     let size = vec2(3.0 * TOUCH + 2.0 * t.space_4 + 2.0 * t.space_4, TOUCH + 2.0 * t.space_4);
-    let rect = Rect::from_min_size(pos2(window.left() + STRIP, window.bottom() - BOTTOM_STRIP - size.y), size);
+    let rect = Rect::from_min_size(pos2(window.left() + STRIP, window.bottom() - ESSENTIALS_LIFT - size.y), size);
     let container = Container::new(ctx, Surface::Navigation);
     let frame = container.frame(ctx, t.overlay, crate::frame::Side::Right);
-    container.area(Id::unique("sc_mobile_essentials")).fixed_pos(rect.min).fade_in(false).show(ctx, |ui| {
+    container.area(Id::unique("sc_mobile_essentials")).order(egui::Order::Foreground).fixed_pos(rect.min).fade_in(false).show(ctx, |ui| {
         let (outer, _) = ui.allocate_exact_size(size, Sense::hover());
         Container::paint_frame(ui.painter(), frame, outer);
         let mut row = ui.new_child(egui::UiBuilder::new().max_rect(outer.shrink(t.space_4)).layout(egui::Layout::left_to_right(egui::Align::Center)));

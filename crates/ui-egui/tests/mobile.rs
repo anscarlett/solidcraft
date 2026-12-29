@@ -39,6 +39,16 @@ fn swipes_from_three_edges_open_their_bars_and_a_tap_closes_them() {
     }
 }
 
+/// Android takes swipes that start at the very top or bottom, so ones further in count too.
+#[test]
+fn a_swipe_that_starts_clear_of_androids_gestures_opens_the_bar() {
+    for (bar, from, by) in [(Bar::Bottom, pos2(206.0, 828.0), vec2(0.0, -150.0)), (Bar::Top, pos2(206.0, 56.0), vec2(0.0, 150.0))] {
+        let mut h = phone();
+        drag(&mut h, from, by);
+        assert_eq!(h.app.mobile.open, Some(bar));
+    }
+}
+
 #[test]
 fn a_drag_from_the_middle_opens_nothing() {
     let mut h = phone();
@@ -48,9 +58,14 @@ fn a_drag_from_the_middle_opens_nothing() {
 
 #[test]
 fn only_undo_redo_and_search_stay_on_screen() {
-    let _h = phone();
+    let mut h = phone();
     for key in ["undo", "redo", "search"] {
         assert!(handle_at(&format!("mobile:action:{key}")).is_some(), "{key}");
     }
+    // They lie over the bottom strip, and must still take a tap.
+    let search = handle_at("mobile:action:search").expect("search button");
+    h.step(&json!({"click": [search.x, search.y]})).unwrap();
+    h.frames(3);
+    assert!(h.app.ui.palette_open, "search did not open");
     assert!(handle_at("mobile:action:home").is_none());
 }
