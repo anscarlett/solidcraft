@@ -44,42 +44,57 @@ fn close(h: &mut Harness, bar: Bar) {
 }
 
 #[test]
-fn pulling_or_tapping_a_tab_opens_its_bar() {
+fn tapping_a_tab_opens_its_bar_and_pulling_it_does_not() {
     let mut h = phone();
     for (bar, name, inward) in BARS {
-        assert_eq!(h.app.mobile.open, None);
         let from = tab(name);
         drag(&mut h, from, inward);
-        assert_eq!(h.app.mobile.open, Some(bar), "pull");
-        close(&mut h, bar);
+        assert_eq!(h.app.mobile.open, None, "pull opened {name}");
         let at = tab(name);
-        h.step(&json!({"click": [at.x, at.y]})).unwrap();
-        h.frames(3);
+        tap(&mut h, at);
         assert_eq!(h.app.mobile.open, Some(bar), "tap");
         close(&mut h, bar);
     }
 }
 
 #[test]
-fn a_tab_slides_along_its_edge_and_stays() {
+fn a_tab_slides_along_its_edge_unless_locked() {
     let mut h = phone();
-    for (bar, name, inward) in BARS {
+    for (_, name, inward) in BARS {
         let along = if inward.x == 0.0 { vec2(90.0, 0.0) } else { vec2(0.0, 90.0) };
         let from = tab(name);
         drag(&mut h, from, along);
         assert_eq!(h.app.mobile.open, None, "sliding {name} opened it");
         let now = tab(name);
         assert!((now - from - along).length() < 2.0, "{name} went from {from:?} to {now:?}");
-        drag(&mut h, now, inward);
-        assert_eq!(h.app.mobile.open, Some(bar));
-        close(&mut h, bar);
     }
+    let at = tab("top");
+    tap(&mut h, at);
+    for key in ["lock", "size", "opacity"] {
+        tap(&mut h, handle_at(&format!("mobile:action:{key}")).expect(key));
+    }
+    close(&mut h, Bar::Top);
+    let from = tab("bottom");
+    drag(&mut h, from, vec2(-90.0, 0.0));
+    assert!((tab("bottom") - from).length() < 2.0, "a locked tab slid");
     let saved = h.app.mobile.saved_text();
+    assert!(saved.ends_with("1 1 1"), "{saved}");
     let mut again = phone();
     again.app.mobile.load(&saved);
     assert_eq!(again.app.mobile.saved_text(), saved);
     again.app.mobile.load("nonsense NaN inf");
     assert_eq!(again.app.mobile.saved_text(), saved);
+}
+
+#[test]
+fn the_floating_bar_finishes_a_sketch() {
+    let mut h = phone();
+    assert!(handle_at("mobile:action:sketch.finish").is_none());
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.frames(5);
+    tap(&mut h, handle_at("mobile:action:sketch.finish").expect("finish"));
+    h.frames(5);
+    assert!(h.app.session.active_sketch.is_none());
 }
 
 /// Only the tabs take the finger, so the rest of each edge still turns the model.
@@ -284,10 +299,12 @@ fn a_rectangle_s_boxes_take_the_number_pad() {
     for label in ["Clear", "4", "0"] {
         press(&mut h, label);
     }
+    let stays = pad_key("8");
     tap(&mut h, handle_at("mobile:pad:next").expect("Next"));
     for label in ["Clear", "2", "0"] {
         press(&mut h, label);
     }
     let typed: Vec<String> = h.app.tool.as_ref().map(|t| t.dims.iter().map(|b| b.value.clone()).collect()).unwrap_or_default();
     assert_eq!(typed, ["40", "20"]);
+    assert_eq!(pad_key("8"), stays, "the pad moved while typing");
 }

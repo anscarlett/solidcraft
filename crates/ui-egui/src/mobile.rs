@@ -1,8 +1,8 @@
 //! The mobile interface (fork): the model fills the window, tools wait in bars that are swiped
 //! in from an edge. Select, undo, redo, command search, the last tools used and a row of keys stay on screen.
 //!
-//! Each edge has a thumb tab: pull it inward, or tap it, to open that edge's bar, and slide it
-//! along the edge to put it where the thumb rests. Bottom: tools. Left: model tree and history.
+//! Each edge has a round thumb tab: tap it to open that edge's bar, and drag it along the edge
+//! to put it where the thumb rests (unless the tabs are locked). Bottom: tools. Left: model tree and history.
 //! Top: document and view actions. Right: looking and measuring.
 //!
 //! A phone has no Shift key, so a tap on geometry adds it to the selection or takes it out again
@@ -20,12 +20,15 @@ use crate::ui_kit::{self, Container, Surface};
 const ESSENTIALS_LIFT: f32 = 56.0;
 /// How many tools the recent drawer holds.
 const RECENT: usize = 5;
-/// How far inward a finger must pull a tab before its bar opens.
-const SWIPE: f32 = 32.0;
-/// How far a finger moves before a tab decides whether it is being pulled or slid.
+/// How far a finger moves before a tab starts to slide.
 const DECIDE: f32 = 8.0;
-/// A tab's length along its edge.
+/// The room a tab keeps along its edge.
 const TAB: f32 = 80.0;
+/// A tab's diameter at the normal size.
+const KNOB: f32 = 44.0;
+/// The sizes the tabs and bars can be, and how solid: each setting steps through its list.
+const SCALES: [f32; 4] = [1.0, 1.25, 1.5, 0.8];
+const OPACITIES: [f32; 4] = [1.0, 0.75, 0.55, 0.35];
 /// How far above the finger the crosshair aims, so the finger doesn't cover it.
 const AIM_ABOVE: f32 = 80.0;
 /// How soon, and how near, a second tap must land to start a selection box.
@@ -55,16 +58,6 @@ impl Bar {
         }
     }
 
-    /// How far `delta` moves into the window from this bar's edge.
-    fn inward(self, delta: Vec2) -> f32 {
-        match self {
-            Bar::Bottom => -delta.y,
-            Bar::Left => delta.x,
-            Bar::Top => delta.y,
-            Bar::Right => -delta.x,
-        }
-    }
-
     /// How far `delta` moves along this bar's edge.
     fn along(self, delta: Vec2) -> f32 {
         match self {
@@ -83,36 +76,47 @@ impl Bar {
         (length, middle, low, high.max(low))
     }
 
-    /// The part of the window that takes the finger, against its edge.
-    fn tab(self, window: Rect, offset: f32) -> Rect {
+    /// The round tab, against its edge.
+    fn tab(self, window: Rect, offset: f32, diameter: f32) -> Rect {
         let (length, middle, low, high) = self.track(window);
         let at = (middle + offset * length).clamp(low, high);
-        let (flat, upright) = (vec2(TAB, TOUCH), vec2(40.0, TAB));
-        match self {
-            Bar::Bottom => Rect::from_center_size(pos2(at, window.bottom() - TOUCH / 2.0), flat),
-            Bar::Top => Rect::from_center_size(pos2(at, window.top() + TOUCH / 2.0), flat),
-            Bar::Left => Rect::from_center_size(pos2(window.left() + 20.0, at), upright),
-            Bar::Right => Rect::from_center_size(pos2(window.right() - 20.0, at), upright),
-        }
+        let in_by = diameter / 2.0 + 2.0;
+        let centre = match self {
+            Bar::Bottom => pos2(at, window.bottom() - in_by),
+            Bar::Top => pos2(at, window.top() + in_by),
+            Bar::Left => pos2(window.left() + in_by, at),
+            Bar::Right => pos2(window.right() - in_by, at),
+        };
+        Rect::from_center_size(centre, Vec2::splat(diameter))
     }
 
-    /// The tab as drawn, inside the part that takes the finger.
-    fn face(self, tab: Rect) -> Rect {
+    /// What the tab's bar holds, drawn: tools, the model tree, the document menu, looking.
+    fn glyph(self, painter: &egui::Painter, centre: egui::Pos2, size: f32, colour: Color32) {
+        let at = |x: f32, y: f32| centre + vec2(x, y) * size;
+        let line = egui::Stroke::new(2.0, colour);
         match self {
-            Bar::Bottom => Rect::from_min_size(pos2(tab.center().x - 36.0, tab.bottom() - 20.0), vec2(72.0, 20.0)),
-            Bar::Top => Rect::from_min_size(pos2(tab.center().x - 36.0, tab.top()), vec2(72.0, 20.0)),
-            Bar::Left => Rect::from_min_size(pos2(tab.left(), tab.center().y - 36.0), vec2(20.0, 72.0)),
-            Bar::Right => Rect::from_min_size(pos2(tab.right() - 20.0, tab.center().y - 36.0), vec2(20.0, 72.0)),
+            Bar::Bottom => {
+                for (x, y) in [(-0.14, -0.14), (0.14, -0.14), (-0.14, 0.14), (0.14, 0.14)] {
+                    painter.rect_filled(Rect::from_center_size(at(x, y), Vec2::splat(0.2 * size)), 2.0, colour);
+                }
+            }
+            Bar::Left => {
+                for (x, y) in [(-0.22, -0.18), (-0.06, 0.0), (-0.06, 0.18)] {
+                    painter.circle_filled(at(x, y), 2.5, colour);
+                    painter.line_segment([at(x + 0.1, y), at(0.25, y)], line);
+                }
+            }
+            Bar::Top => {
+                for y in [-0.16, 0.0, 0.16] {
+                    painter.line_segment([at(-0.22, y), at(0.22, y)], line);
+                }
+            }
+            Bar::Right => {
+                painter.circle_stroke(at(-0.05, -0.05), 0.17 * size, line);
+                painter.line_segment([at(0.07, 0.07), at(0.23, 0.23)], line);
+            }
         }
     }
-}
-
-/// A finger on a tab.
-#[derive(Clone, Copy)]
-enum Grip {
-    Pull,
-    /// Sliding along the edge, from this offset.
-    Slide(f32),
 }
 
 #[derive(Default)]
@@ -123,7 +127,15 @@ pub struct State {
     /// Where each tab sits, in the order of `Bar::ALL`: how far from the middle of its edge, as a
     /// part of the edge's length.
     tabs: [f32; 4],
-    grip: Option<(Bar, Grip)>,
+    /// The tab being slid, and the offset it started from.
+    grip: Option<(Bar, f32)>,
+    /// Which of `SCALES` and `OPACITIES` the tabs and bars are.
+    scale: usize,
+    opacity: usize,
+    /// Tabs stay where they are.
+    pub locked: bool,
+    /// Whether a number pad is docked at the top; unset while none shows.
+    pub(crate) pad_top: Option<bool>,
     /// The tool group shown in the bottom bar.
     group: usize,
     /// The last tools used, newest first: in the model, then in a sketch.
@@ -156,6 +168,14 @@ impl State {
         Self { on, ..Self::default() }
     }
 
+    fn scale(&self) -> f32 {
+        SCALES.get(self.scale).copied().unwrap_or(1.0)
+    }
+
+    fn opacity(&self) -> f32 {
+        OPACITIES.get(self.opacity).copied().unwrap_or(1.0)
+    }
+
     /// Whether a finger held still aims the crosshair.
     pub(crate) fn aims(&self) -> bool {
         self.on && !self.hold_box && !self.boxing
@@ -176,7 +196,8 @@ impl State {
         let tabs = self.tabs.map(|offset| offset.to_string()).join(" ");
         let [model, sketch] = &self.recent;
         let hold = if self.hold_box { "box" } else { "aim" };
-        format!("{tabs}\n{}\n{}\n{hold}", model.join(" "), sketch.join(" "))
+        let lock = u8::from(self.locked);
+        format!("{tabs}\n{}\n{}\n{hold}\n{} {} {lock}", model.join(" "), sketch.join(" "), self.scale, self.opacity)
     }
 
     /// Restore what [`State::saved_text`] had. Anything unreadable is left out.
@@ -194,6 +215,10 @@ impl State {
         }
         if let Some(hold) = lines.next() {
             self.hold_box = hold == "box";
+        }
+        let mut look = lines.next().unwrap_or_default().split_whitespace().map_while(|word| word.parse::<usize>().ok());
+        if let (Some(scale), Some(opacity), Some(lock)) = (look.next(), look.next(), look.next()) {
+            (self.scale, self.opacity, self.locked) = (scale % SCALES.len(), opacity % OPACITIES.len(), lock == 1);
         }
     }
 }
@@ -235,6 +260,16 @@ fn crosshair(ctx: &egui::Context, at: egui::Pos2) {
         painter.line_segment([at + arm * 4.0, at + arm * 28.0], stroke);
     }
     crate::scenario::publish_target("mobile:aim", Rect::from_center_size(at, Vec2::splat(28.0)));
+}
+
+/// Where a number pad sits while it shows: across the window from what is being typed into, and
+/// still, however the box it types into moves.
+pub(crate) fn dock(window: Rect, top: bool) -> (egui::Pos2, egui::Align2) {
+    if top {
+        (window.center_top() + vec2(0.0, 8.0), egui::Align2::CENTER_TOP)
+    } else {
+        (window.center_bottom() - vec2(0.0, 8.0), egui::Align2::CENTER_BOTTOM)
+    }
 }
 
 /// Put the running tool down, keeping what it drew; with none running, clear the selection.
@@ -361,64 +396,62 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
 fn tab(app: &mut SolveApp, ctx: &egui::Context, window: Rect, index: usize, bar: Bar) -> bool {
     let t = Tokens::get();
     let offset = app.mobile.tabs.get(index).copied().unwrap_or_default();
-    let rect = bar.tab(window, offset);
+    let rect = bar.tab(window, offset, KNOB * app.mobile.scale());
     let mut open = false;
-    let container = Container::new(ctx, Surface::Navigation);
-    let frame = container.frame(ctx, t.overlay, crate::frame::Side::Right);
-    container.area(Id::unique(("sc_mobile_tab", bar.name()))).order(egui::Order::Middle).fixed_pos(rect.min).fade_in(false).show(ctx, |ui| {
-        let (touch, response) = ui.allocate_exact_size(rect.size(), Sense::click_and_drag());
-        crate::scenario::publish_target(&format!("mobile:tab:{}", bar.name()), touch);
-        let face = bar.face(touch);
-        Container::paint_frame(ui.painter(), frame, face);
-        let grip = if face.width() > face.height() { vec2(32.0, 4.0) } else { vec2(4.0, 32.0) };
-        ui.painter().rect_filled(Rect::from_center_size(face.center(), grip), 2.0, ui.visuals().weak_text_color());
+    Container::new(ctx, Surface::Navigation)
+        .area(Id::unique(("sc_mobile_tab", bar.name())))
+        .order(egui::Order::Middle)
+        .fixed_pos(rect.min)
+        .fade_in(false)
+        .show(ctx, |ui| {
+            ui.set_opacity(app.mobile.opacity());
+            let (touch, response) = ui.allocate_exact_size(rect.size(), Sense::click_and_drag());
+            crate::scenario::publish_target(&format!("mobile:tab:{}", bar.name()), touch);
+            let radius = touch.width() / 2.0;
+            let edge = egui::Stroke::new(1.0, ui.visuals().weak_text_color());
+            ui.painter().circle(touch.center(), radius - 1.0, t.overlay, edge);
+            bar.glyph(ui.painter(), touch.center(), touch.width(), ui.visuals().text_color());
 
-        open = response.clicked();
-        // Read while the finger is down: egui has forgotten where it started once it lifts.
-        let Some(delta) = response.total_drag_delta() else {
-            if app.mobile.grip.is_some_and(|(held, _)| held == bar) {
-                app.mobile.grip = None;
-            }
-            return;
-        };
-        let (length, middle, low, high) = bar.track(window);
-        let held = app.mobile.grip.filter(|(held, _)| *held == bar).map(|(_, grip)| grip);
-        let grip = held.or_else(|| {
-            (delta.length() >= DECIDE).then(|| {
-                if bar.along(delta).abs() > bar.inward(delta).abs() {
-                    Grip::Slide(((middle + offset * length).clamp(low, high) - middle) / length)
-                } else {
-                    Grip::Pull
+            open = response.clicked();
+            // Read while the finger is down: egui has forgotten where it started once it lifts.
+            let Some(delta) = response.total_drag_delta() else {
+                if app.mobile.grip.is_some_and(|(held, _)| held == bar) {
+                    app.mobile.grip = None;
                 }
-            })
+                return;
+            };
+            if app.mobile.locked || delta.length() < DECIDE {
+                return;
+            }
+            let (length, middle, low, high) = bar.track(window);
+            let from = app
+                .mobile
+                .grip
+                .filter(|(held, _)| *held == bar)
+                .map_or_else(|| ((middle + offset * length).clamp(low, high) - middle) / length, |(_, from)| from);
+            app.mobile.grip = Some((bar, from));
+            let at = (middle + from * length + bar.along(delta)).clamp(low, high);
+            if let Some(tab) = app.mobile.tabs.get_mut(index) {
+                *tab = (at - middle) / length;
+            }
         });
-        app.mobile.grip = grip.map(|grip| (bar, grip));
-        match grip {
-            Some(Grip::Pull) => open = bar.inward(delta) >= SWIPE,
-            Some(Grip::Slide(from)) => {
-                let at = (middle + from * length + bar.along(delta)).clamp(low, high);
-                if let Some(tab) = app.mobile.tabs.get_mut(index) {
-                    *tab = (at - middle) / length;
-                }
-            }
-            None => {}
-        }
-    });
     open
 }
 
 fn open_bar(app: &mut SolveApp, ctx: &egui::Context, window: Rect, bar: Bar) {
     let t = Tokens::get();
     let side = (window.width() * 0.85).min(340.0);
+    let opacity = app.mobile.opacity();
     let rect = match bar {
         Bar::Bottom => Rect::from_min_max(pos2(window.left(), window.bottom() - (window.height() * 0.5).min(300.0)), window.max),
         Bar::Left => Rect::from_min_size(window.min, vec2(side, window.height())),
         Bar::Right => Rect::from_min_max(pos2(window.right() - side, window.top()), window.max),
-        Bar::Top => Rect::from_min_size(window.min, vec2(window.width(), TOUCH + 2.0 * t.space_12)),
+        Bar::Top => Rect::from_min_size(window.min, vec2(window.width(), 3.0 * TOUCH + 2.0 * t.space_12)),
     };
     let container = Container::new(ctx, Surface::Navigation);
     let frame = container.frame(ctx, t.panel, crate::frame::Side::Right);
     container.area(Id::unique("sc_mobile_bar")).order(egui::Order::Foreground).fixed_pos(rect.min).fade_in(false).show(ctx, |ui| {
+        ui.set_opacity(opacity);
         // Take presses between the buttons, so they don't close the bar.
         ui.interact(rect, ui.scope_id().with("back"), Sense::click_and_drag());
         Container::paint_frame(ui.painter(), frame, rect);
@@ -496,7 +529,7 @@ fn tools(app: &mut SolveApp, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             for command in &group.commands {
                 let enabled = crate::toolbar::can_start(app, &command.info(&app.session));
-                if tile(ui, app.tr_label(command.label), command.icon, command.id, enabled) {
+                if tile(ui, app.mobile.scale(), app.tr_label(command.label), command.icon, command.id, enabled) {
                     chosen = Some(command.id);
                 }
             }
@@ -526,7 +559,7 @@ fn inspect(app: &mut SolveApp, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             for command in COMMANDS.iter().filter_map(|id| solidcraft_engine::find_command(id)) {
                 let enabled = crate::toolbar::can_start(app, &command.info(&app.session));
-                if tile(ui, app.tr_label(command.label), command.icon, command.id, enabled) {
+                if tile(ui, app.mobile.scale(), app.tr_label(command.label), command.icon, command.id, enabled) {
                     chosen = Some(command.id);
                 }
             }
@@ -539,20 +572,20 @@ fn inspect(app: &mut SolveApp, ui: &mut egui::Ui) {
 }
 
 /// An icon with its name under it.
-fn tile(ui: &mut egui::Ui, label: &str, icon: &str, key: &str, enabled: bool) -> bool {
+fn tile(ui: &mut egui::Ui, scale: f32, label: &str, icon: &str, key: &str, enabled: bool) -> bool {
     let t = Tokens::get();
-    let (rect, response) = ui.allocate_exact_size(CELL, if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, response) = ui.allocate_exact_size(CELL * scale, if enabled { Sense::click() } else { Sense::hover() });
     if !ui.is_rect_visible(rect) {
         return false;
     }
     if enabled && response.hovered() {
         ui.painter().rect_filled(rect, t.radius_sm, t.hover);
     }
-    let art = Rect::from_center_size(pos2(rect.center().x, rect.top() + 20.0), Vec2::splat(30.0));
+    let art = Rect::from_center_size(pos2(rect.center().x, rect.top() + 20.0 * scale), Vec2::splat(30.0 * scale));
     crate::icons::paint_icon(ui.painter(), art, icon, if enabled { 1.0 } else { 0.35 });
     let colour: Color32 = if enabled { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
     let font = egui::TextStyle::Small.resolve(ui.style());
-    let galley = ui.painter().layout(label.to_owned(), font, colour, CELL.x - 4.0);
+    let galley = ui.painter().layout(label.to_owned(), font, colour, rect.width() - 4.0);
     let text = Rect::from_min_max(pos2(rect.left(), art.bottom() + 2.0), rect.max);
     ui.painter().with_clip_rect(text.intersect(ui.clip_rect())).galley(pos2(rect.center().x - galley.size().x / 2.0, text.top()), galley, colour);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
@@ -573,37 +606,58 @@ fn actions(app: &mut SolveApp, ui: &mut egui::Ui) {
     let mut done = false;
     egui::ScrollArea::horizontal().id_salt("mobile_actions").show(ui, |ui| {
         ui.horizontal(|ui| {
-            if icon(ui, "home", "Home", "home", false) {
+            if icon(ui, TOUCH, "home", "Home", "home", false) {
                 app.home.show(app.session.revision);
                 done = true;
             }
             for (name, art, id) in [("Fit", "fit", "view.fit"), ("Home View", "view_home", "view.home")] {
-                if icon(ui, art, name, id, false) {
+                if icon(ui, TOUCH, art, name, id, false) {
                     app.start(id);
                     done = true;
                 }
             }
-            let hold = if app.mobile.hold_box { "Hold: box" } else { "Hold: aim" };
-            ui.spacing_mut().interact_size.y = TOUCH;
-            let toggle = ui_kit::button(ui, solidcraft_ui_text::tr_label(hold), ui_kit::Button::Normal);
-            crate::scenario::publish_target("mobile:action:hold", toggle.rect);
-            if toggle.clicked() {
-                app.mobile.hold_box = !app.mobile.hold_box;
-            }
-            if icon(ui, "settings", "Preferences", "settings", false) {
+            if icon(ui, TOUCH, "settings", "Preferences", "settings", false) {
                 crate::prefs::open_at(app, 0);
                 done = true;
             }
         });
     });
+    look(app, ui);
     if done {
         app.mobile.open = None;
     }
 }
 
-fn icon(ui: &mut egui::Ui, art: &str, name: &str, key: &str, lit: bool) -> bool {
+/// The interface's own settings, each stepped through by tapping.
+fn look(app: &mut SolveApp, ui: &mut egui::Ui) {
+    let text = solidcraft_ui_text::tr_label;
+    let percent = |value: f32| (value * 100.0).round();
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().interact_size.y = TOUCH;
+        let state = &mut app.mobile;
+        let mut setting = |ui: &mut egui::Ui, key: &str, label: String| {
+            let response = ui_kit::button(ui, label, ui_kit::Button::Normal);
+            crate::scenario::publish_target(&format!("mobile:action:{key}"), response.rect);
+            response.clicked()
+        };
+        if setting(ui, "size", format!("{}: {}%", text("Size"), percent(state.scale()))) {
+            state.scale = (state.scale + 1) % SCALES.len();
+        }
+        if setting(ui, "opacity", format!("{}: {}%", text("Opacity"), percent(state.opacity()))) {
+            state.opacity = (state.opacity + 1) % OPACITIES.len();
+        }
+        if setting(ui, "lock", text(if state.locked { "Tabs: locked" } else { "Tabs: free" }).to_string()) {
+            state.locked = !state.locked;
+        }
+        if setting(ui, "hold", text(if state.hold_box { "Hold: box" } else { "Hold: aim" }).to_string()) {
+            state.hold_box = !state.hold_box;
+        }
+    });
+}
+
+fn icon(ui: &mut egui::Ui, side: f32, art: &str, name: &str, key: &str, lit: bool) -> bool {
     let t = Tokens::get();
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(TOUCH), Sense::click());
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
     if lit || response.hovered() {
         ui.painter().rect_filled(rect, t.radius_sm, t.hover);
     }
@@ -625,7 +679,7 @@ fn icon(ui: &mut egui::Ui, art: &str, name: &str, key: &str, lit: bool) -> bool 
         }
         ui.painter().rect_filled(Rect::from_center_size(rect.center() + vec2(0.0, 4.0), vec2(16.0, 3.0)), 1.0, colour);
     } else {
-        crate::icons::paint_icon(ui.painter(), rect.shrink(t.space_12), find_icon(art), 1.0);
+        crate::icons::paint_icon(ui.painter(), rect.shrink(side / 4.0), find_icon(art), 1.0);
     }
     let label = solidcraft_ui_text::tr_label(name);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
@@ -644,11 +698,18 @@ fn find_icon(name: &str) -> &str {
 
 /// Select, undo, redo, command search and the recent tools: what stays on screen.
 fn essentials(app: &mut SolveApp, ctx: &egui::Context, window: Rect) {
-    if app.home.open {
+    // A pad docked at the bottom takes this room.
+    if app.home.open || app.mobile.pad_top == Some(false) {
         return;
     }
     let t = Tokens::get();
-    let size = strip_size(6);
+    let sketching = app.session.active_sketch.is_some();
+    let count = 6 + usize::from(sketching);
+    // As large as asked, and never wider than the window.
+    let fits = (window.width() - 2.0 * t.space_12 - 2.0 * t.space_4 - (count - 1) as f32 * t.space_4) / count as f32;
+    let side = (TOUCH * app.mobile.scale()).min(fits);
+    let opacity = app.mobile.opacity();
+    let size = strip_size(count, side);
     let rect = Rect::from_min_size(pos2(window.left() + t.space_12, window.bottom() - ESSENTIALS_LIFT - size.y), size);
     let recent: Vec<&'static CommandSpec> = app
         .mobile
@@ -658,22 +719,28 @@ fn essentials(app: &mut SolveApp, ctx: &egui::Context, window: Rect) {
         .flatten()
         .filter_map(|id| solidcraft_engine::find_command(id))
         .collect();
-    strip(ctx, "sc_mobile_essentials", rect, |row| {
-        if icon(row, "select", "Select", "select", app.tool.is_none()) {
+    strip(ctx, "sc_mobile_essentials", rect, opacity, |row| {
+        if sketching
+            && let Some(finish) = solidcraft_engine::find_command("sketch.finish")
+            && icon(row, side, finish.icon, finish.label, finish.id, true)
+        {
+            app.start(finish.id);
+        }
+        if icon(row, side, "select", "Select", "select", app.tool.is_none()) {
             select(app);
         }
-        if icon(row, "undo", "Undo", "undo", false) {
+        if icon(row, side, "undo", "Undo", "undo", false) {
             FileAction::Undo.run(app);
         }
-        if icon(row, "redo", "Redo", "redo", false) {
+        if icon(row, side, "redo", "Redo", "redo", false) {
             FileAction::Redo.run(app);
         }
-        if icon(row, "search", "Search commands", "search", false) {
+        if icon(row, side, "search", "Search commands", "search", false) {
             app.start("ui.palette");
         }
         for (drawer, art, name) in [(Drawer::Recent, "recent", "Recent tools"), (Drawer::Keys, "keys", "Keys")] {
             let out = app.mobile.drawer == Some(drawer);
-            if icon(row, art, name, art, out) {
+            if icon(row, side, art, name, art, out) {
                 app.mobile.drawer = (!out).then_some(drawer);
             }
         }
@@ -687,12 +754,13 @@ fn essentials(app: &mut SolveApp, ctx: &egui::Context, window: Rect) {
 
 fn recent_row(app: &mut SolveApp, ctx: &egui::Context, below: Rect, recent: Vec<&'static CommandSpec>) {
     let t = Tokens::get();
-    let size = strip_size(recent.len());
+    let size = strip_size(recent.len(), TOUCH);
+    let opacity = app.mobile.opacity();
     let drawer = Rect::from_min_size(pos2(below.left(), below.top() - t.space_4 - size.y), size);
-    strip(ctx, "sc_mobile_recent", drawer, |row| {
+    strip(ctx, "sc_mobile_recent", drawer, opacity, |row| {
         for command in recent {
             let running = app.tool.as_ref().is_some_and(|tool| tool.cmd == command.id);
-            if icon(row, command.icon, command.label, command.id, running) {
+            if icon(row, TOUCH, command.icon, command.label, command.id, running) {
                 app.mobile.drawer = None;
                 app.start(command.id);
             }
@@ -703,9 +771,10 @@ fn recent_row(app: &mut SolveApp, ctx: &egui::Context, below: Rect, recent: Vec<
 /// Esc, Delete and Enter, and Shift and Ctrl to latch.
 fn key_row(app: &mut SolveApp, ctx: &egui::Context, below: Rect) {
     let t = Tokens::get();
-    let size = strip_size(5);
+    let size = strip_size(5, TOUCH);
+    let opacity = app.mobile.opacity();
     let rect = Rect::from_min_size(pos2(below.left(), below.top() - t.space_4 - size.y), size);
-    strip(ctx, "sc_mobile_keys", rect, |row| {
+    strip(ctx, "sc_mobile_keys", rect, opacity, |row| {
         if key(row, "Esc", "esc", false) {
             press(app, egui::Key::Escape);
         }
@@ -736,18 +805,19 @@ fn key(ui: &mut egui::Ui, name: &str, id: &str, lit: bool) -> bool {
 }
 
 /// The room a floating row of `buttons` takes.
-fn strip_size(buttons: usize) -> Vec2 {
+fn strip_size(buttons: usize, side: f32) -> Vec2 {
     let t = Tokens::get();
     let count = buttons as f32;
-    vec2(count * TOUCH + (count - 1.0) * t.space_4 + 2.0 * t.space_4, TOUCH + 2.0 * t.space_4)
+    vec2(count * side + (count - 1.0) * t.space_4 + 2.0 * t.space_4, side + 2.0 * t.space_4)
 }
 
 /// A floating row of buttons at `rect`.
-fn strip(ctx: &egui::Context, id: &str, rect: Rect, add: impl FnOnce(&mut egui::Ui)) {
+fn strip(ctx: &egui::Context, id: &str, rect: Rect, opacity: f32, add: impl FnOnce(&mut egui::Ui)) {
     let t = Tokens::get();
     let container = Container::new(ctx, Surface::Navigation);
     let frame = container.frame(ctx, t.overlay, crate::frame::Side::Right);
     container.area(Id::unique(id)).order(egui::Order::Foreground).fixed_pos(rect.min).fade_in(false).show(ctx, |ui| {
+        ui.set_opacity(opacity);
         let (outer, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
         Container::paint_frame(ui.painter(), frame, outer);
         let mut row = ui.new_child(egui::UiBuilder::new().max_rect(outer.shrink(t.space_4)).layout(egui::Layout::left_to_right(egui::Align::Center)));
