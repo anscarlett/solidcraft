@@ -39,6 +39,18 @@ pub(crate) fn allow(ctx: &egui::Context, id: egui::Id) {
     ctx.data_mut(|data| data.get_temp_mut_or_default::<State>(state_id()).tapped = Some(id));
 }
 
+/// The field a pad's Next key left: the one it lands on has the pad too, without a tap.
+fn next_id() -> egui::Id {
+    egui::Id::unique("sc_touch_keyboard_next")
+}
+
+/// The pad's Next key was tapped.
+pub(crate) fn keep_for_next(ctx: &egui::Context) {
+    if let Some(from) = ctx.memory(|memory| memory.focused()) {
+        ctx.data_mut(|data| data.insert_temp(next_id(), from));
+    }
+}
+
 /// After the frame: the number pad under a tapped value field, and no system keyboard for a
 /// field that hasn't been tapped, while the app is used with a finger or a pen.
 pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
@@ -48,6 +60,13 @@ pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
     let focused = ctx.memory(|memory| memory.focused());
     s.tapped = s.tapped.filter(|id| Some(*id) == focused);
     s.keyboard = s.keyboard.filter(|id| Some(*id) == focused);
+    let from = ctx.data(|data| data.get_temp::<egui::Id>(next_id()));
+    if let (Some(from), Some(to)) = (from, focused)
+        && from != to
+    {
+        s.tapped = Some(to);
+        ctx.data_mut(|data| data.remove_temp::<egui::Id>(next_id()));
+    }
     let mut pad = None;
     if let Some(id) = focused.filter(|_| by_hand) {
         // Not `read_response`: working out a response gives up the field's keyboard on a press
