@@ -89,6 +89,9 @@ pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
             ctx.output_mut(|o| o.ime = None);
         }
     }
+    if pad.is_none() {
+        app.mobile.pad_top = None;
+    }
     // While the pad shows, a press on it doesn't take the keyboard from the field; a press
     // anywhere else does, as egui's own rule would.
     match (pad.is_some(), s.surrender_before) {
@@ -123,7 +126,14 @@ fn show_pad(app: &mut SolveApp, ctx: &egui::Context, field: Rect) -> (Option<Pad
     let below = field.bottom() + gap;
     let y = if below + size.y <= screen.bottom() { below } else { (field.top() - gap - size.y).max(screen.top()) };
     let x = field.left().min(screen.right() - size.x).max(screen.left());
-    let shown = Container::new(ctx, Surface::Popup).area(area).fixed_pos(Pos2::new(x, y)).order(egui::Order::Foreground).show(ctx, |ui| {
+    let (at, pivot) = if app.mobile.on {
+        // A phone's pad stays put: the boxes it types into move as their values change.
+        let top = *app.mobile.pad_top.get_or_insert(field.center().y > screen.center().y);
+        crate::mobile::dock(screen, top)
+    } else {
+        (Pos2::new(x, y), egui::Align2::LEFT_TOP)
+    };
+    let shown = Container::new(ctx, Surface::Popup).area(area).pivot(pivot).fixed_pos(at).order(egui::Order::Foreground).show(ctx, |ui| {
         let frame = Container::popup_frame(ui.style()).fill(t.dialog_body).inner_margin(t.space_4);
         Container::show_backing(ui, frame, |ui| {
             ui.set_width(PAD_WIDTH);

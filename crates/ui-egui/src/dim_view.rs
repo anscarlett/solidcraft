@@ -2491,10 +2491,22 @@ fn edit_box(app: &mut SolveApp, ctx: &egui::Context) {
         kept_in_usable(opens + moved(ctx), size, drawable, usable)
     };
     note_shown(ctx);
+    // A phone's box and pad stay put while the value moves the dimension under them.
+    let (anchor, pivot) = if app.mobile.on {
+        let screen = ctx.content_rect();
+        let key = egui::Id::unique(("sc_dim_dock", e.opened));
+        let lower = anchor.y > screen.center().y;
+        crate::mobile::dock(screen, ctx.data_mut(|data| *data.get_temp_mut_or_insert_with(key, || lower)))
+    } else {
+        (anchor, egui::Align2::LEFT_TOP)
+    };
     // Background: under Preferences and Report a bug (#9016), like canvas value boxes.
-    Container::new(ctx, Surface::Canvas).area(egui::Id::unique("sc_dim_edit_area")).fixed_pos(anchor).order(egui::Order::Background).show(
-        ctx,
-        |ui| {
+    Container::new(ctx, Surface::Canvas)
+        .area(egui::Id::unique("sc_dim_edit_area"))
+        .pivot(pivot)
+        .fixed_pos(anchor)
+        .order(if app.mobile.on { egui::Order::Foreground } else { egui::Order::Background })
+        .show(ctx, |ui| {
             let frame = Container::popup_frame(ui.style()).fill(Tokens::get().dialog_body).inner_margin(Tokens::get().space_4);
             Container::show_backing(ui, frame, |ui| {
                 crate::ui_kit::scope(ui, |ui| {
@@ -2631,8 +2643,7 @@ fn edit_box(app: &mut SolveApp, ctx: &egui::Context) {
                     }
                 });
             });
-        },
-    );
+        });
     e.shown = Some(anchor);
     settle(app, e, done, escaped);
 }
