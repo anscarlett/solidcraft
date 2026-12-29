@@ -3101,6 +3101,9 @@ impl SolveApp {
     /// Start a command the way a toolbar click does: interactive tools, menus and dialogs for commands
     /// that have them, otherwise run it with defaults.
     pub fn start(&mut self, id: &str) {
+        if self.mobile.on {
+            mobile::used(self, id);
+        }
         self.start_at(id, None);
     }
 

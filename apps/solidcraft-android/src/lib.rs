@@ -17,24 +17,24 @@ const DEPTH_BITS: u8 = 24;
 struct Shell {
     app: SolveApp,
     crash: CrashReport,
-    /// Where the thumb tabs' places are saved, and what was last written there.
-    tabs_file: Option<std::path::PathBuf>,
-    tabs_saved: String,
+    /// Where the thumb tabs' places and the recent tools are saved, and what was last written there.
+    saved_file: Option<std::path::PathBuf>,
+    saved: String,
 }
 
 impl Shell {
-    fn save_tabs(&mut self, ctx: &egui::Context) {
-        let Some(path) = &self.tabs_file else { return };
-        // Not while a finger is still sliding one.
+    fn save_mobile(&mut self, ctx: &egui::Context) {
+        let Some(path) = &self.saved_file else { return };
+        // Not while a finger is still sliding a tab.
         if ctx.input(|i| i.pointer.any_down()) {
             return;
         }
-        let tabs = self.app.mobile.tabs_text();
-        if tabs != self.tabs_saved {
-            if let Err(e) = std::fs::write(path, &tabs) {
-                log::warn!("could not save the tab places: {e}");
+        let text = self.app.mobile.saved_text();
+        if text != self.saved {
+            if let Err(e) = std::fs::write(path, &text) {
+                log::warn!("could not save the mobile layout: {e}");
             }
-            self.tabs_saved = tabs;
+            self.saved = text;
         }
     }
 }
@@ -42,7 +42,7 @@ impl Shell {
 impl eframe::App for Shell {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.app.logic(ctx);
-        self.save_tabs(ctx);
+        self.save_mobile(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -65,7 +65,7 @@ fn install_viewport(app: &mut SolveApp, rs: &eframe::egui_wgpu::RenderState) {
 fn android_main(android: android_activity::AndroidApp) {
     // SAFETY: the process's own JVM and activity, which outlive `android_main`.
     let exit = unsafe { exit_info::last_exit(android.vm_as_ptr(), android.activity_as_ptr()) };
-    let tabs_file = android.internal_data_path().map(|dir| dir.join("mobile_tabs"));
+    let saved_file = android.internal_data_path().map(|dir| dir.join("mobile_tabs"));
     let crash = CrashReport::install(android.internal_data_path(), exit);
     solidcraft_engine_app::install();
     solidcraft_engine::kernel::start();
@@ -96,11 +96,11 @@ fn android_main(android: android_activity::AndroidApp) {
             if let Some(rs) = &cc.wgpu_render_state {
                 install_viewport(&mut app, rs);
             }
-            if let Some(text) = tabs_file.as_ref().and_then(|path| std::fs::read_to_string(path).ok()) {
-                app.mobile.load_tabs(&text);
+            if let Some(text) = saved_file.as_ref().and_then(|path| std::fs::read_to_string(path).ok()) {
+                app.mobile.load(&text);
             }
-            let tabs_saved = app.mobile.tabs_text();
-            Ok(Box::new(Shell { app, crash, tabs_file, tabs_saved }))
+            let saved = app.mobile.saved_text();
+            Ok(Box::new(Shell { app, crash, saved_file, saved }))
         }),
     );
     if let Err(e) = run {

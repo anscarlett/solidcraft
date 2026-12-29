@@ -74,12 +74,12 @@ fn a_tab_slides_along_its_edge_and_stays() {
         assert_eq!(h.app.mobile.open, Some(bar));
         close(&mut h, bar);
     }
-    let saved = h.app.mobile.tabs_text();
+    let saved = h.app.mobile.saved_text();
     let mut again = phone();
-    again.app.mobile.load_tabs(&saved);
-    assert_eq!(again.app.mobile.tabs_text(), saved);
-    again.app.mobile.load_tabs("nonsense NaN inf");
-    assert_eq!(again.app.mobile.tabs_text(), saved);
+    again.app.mobile.load(&saved);
+    assert_eq!(again.app.mobile.saved_text(), saved);
+    again.app.mobile.load("nonsense NaN inf");
+    assert_eq!(again.app.mobile.saved_text(), saved);
 }
 
 /// Only the tabs take the finger, so the rest of each edge still turns the model.
@@ -93,9 +93,9 @@ fn a_drag_away_from_the_tabs_opens_nothing() {
 }
 
 #[test]
-fn only_undo_redo_and_search_stay_on_screen() {
+fn only_the_essentials_stay_on_screen() {
     let mut h = phone();
-    for key in ["undo", "redo", "search"] {
+    for key in ["select", "undo", "redo", "search", "recent"] {
         assert!(handle_at(&format!("mobile:action:{key}")).is_some(), "{key}");
     }
     // They lie over the bottom strip, and must still take a tap.
@@ -104,4 +104,45 @@ fn only_undo_redo_and_search_stay_on_screen() {
     h.frames(3);
     assert!(h.app.ui.palette_open, "search did not open");
     assert!(handle_at("mobile:action:home").is_none());
+}
+
+fn tap(h: &mut Harness, at: egui::Pos2) {
+    h.step(&json!({"click": [at.x, at.y]})).unwrap();
+    h.frames(3);
+}
+
+#[test]
+fn select_puts_the_tool_down_and_the_drawer_brings_it_back() {
+    let mut h = phone();
+    h.step(&json!({"call": "sketch.create", "params": {"plane": "XY"}})).unwrap();
+    h.frames(3);
+    h.app.start("sketch.rectangle.two_point");
+    h.app.start("sketch.circle.center");
+    h.frames(3);
+    assert!(h.app.tool.is_some());
+    tap(&mut h, handle_at("mobile:action:select").expect("select"));
+    assert!(h.app.tool.is_none(), "select left the tool running");
+    tap(&mut h, handle_at("mobile:action:recent").expect("recent"));
+    assert!(handle_at("mobile:action:sketch.circle.center").is_some());
+    tap(&mut h, handle_at("mobile:action:sketch.rectangle.two_point").expect("rectangle"));
+    assert_eq!(h.app.tool.as_ref().map(|t| t.cmd.as_str()), Some("sketch.rectangle.two_point"));
+    assert!(h.app.mobile.saved_text().ends_with("sketch.rectangle.two_point sketch.circle.center"));
+}
+
+/// Constraints need two picks, and a phone has no Shift key.
+#[test]
+fn taps_add_to_the_selection_and_a_tap_on_nothing_clears_it() {
+    let mut h = phone();
+    h.step(&json!({"call": "sketch.create", "params": {"plane": "XY"}})).unwrap();
+    h.step(&json!({"call": "sketch.line", "params": {"points": [[-10.0, 10.0], [10.0, 10.0]]}})).unwrap();
+    h.step(&json!({"call": "sketch.line", "params": {"points": [[-10.0, -10.0], [10.0, -10.0]]}})).unwrap();
+    h.step(&json!({"call": "view.fit"})).unwrap();
+    h.frames(30);
+    for y in [10.0, -10.0] {
+        h.step(&json!({"click": {"sketch": [4.0, y]}})).unwrap();
+        h.frames(30);
+    }
+    assert_eq!(h.app.session.selection.len(), 2);
+    tap(&mut h, pos2(206.0, 150.0));
+    assert!(h.app.session.selection.is_empty());
 }
