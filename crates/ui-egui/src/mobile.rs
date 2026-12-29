@@ -437,7 +437,8 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
         }
     }
     for bar in Bar::ALL {
-        if app.mobile.pinned(bar) {
+        // Not one already drawn this frame: the tap that pinned it would unpin it again.
+        if open != Some(bar) && app.mobile.pinned(bar) {
             open_bar(app, ctx, window, bar);
         }
     }
