@@ -189,3 +189,106 @@ fn a_tapped_value_field_types_on_the_number_pad() {
     let typed = h.app.dialog.as_ref().is_some_and(|d| format!("{:?}", d.kind).contains("\"12\""));
     assert!(typed, "the pad did not type");
 }
+
+fn screen(h: &mut Harness, x: f64, y: f64) -> egui::Pos2 {
+    let at = h.at(&json!({"sketch": [x, y]})).expect("on screen");
+    pos2(at[0] as f32, at[1] as f32)
+}
+
+/// A finger as a phone reports it: a touch and the pointer it moves.
+fn finger(phase: egui::TouchPhase, at: egui::Pos2) -> Vec<egui::Event> {
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    let touch = egui::Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase, pos: at, force: None };
+    match phase {
+        egui::TouchPhase::Start => vec![touch, egui::Event::PointerMoved(at), button(true)],
+        egui::TouchPhase::Move => vec![touch, egui::Event::PointerMoved(at)],
+        _ => vec![touch, button(false), egui::Event::PointerGone],
+    }
+}
+
+/// Hold a finger still long enough to arm it, move it by `by`, and lift.
+fn hold_and_drag(h: &mut Harness, from: egui::Pos2, by: egui::Vec2) {
+    h.frame_with(finger(egui::TouchPhase::Start, from));
+    h.frames(45);
+    h.frame_with(finger(egui::TouchPhase::Move, from + by));
+    h.frames(3);
+    h.frame_with(finger(egui::TouchPhase::End, from + by));
+    h.frames(5);
+}
+
+fn two_lines() -> Harness {
+    let mut h = phone();
+    h.app.preferences.touchscreen_navigation = true;
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.app.run("sketch.line", json!({"points": [[-10.0, 10.0], [10.0, 10.0]]})).unwrap();
+    h.app.run("sketch.line", json!({"points": [[-10.0, -10.0], [10.0, -10.0]]})).unwrap();
+    h.call("ui.view", json!({"view": "fit"}));
+    h.frames(30);
+    h
+}
+
+/// The crosshair picks what is above the finger, not what is under it.
+#[test]
+fn a_held_finger_aims_a_crosshair_and_picks_where_it_points() {
+    let mut h = two_lines();
+    let line = screen(&mut h, 4.0, 10.0);
+    // Finish below the line by the crosshair's height, coming from the side.
+    let under = line + vec2(0.0, 80.0);
+    hold_and_drag(&mut h, under + vec2(60.0, 0.0), vec2(-60.0, 0.0));
+    assert_eq!(h.app.session.selection.len(), 1, "{:?}", h.app.session.selection);
+}
+
+#[test]
+fn a_double_tap_and_drag_draws_a_selection_box() {
+    let mut h = two_lines();
+    let from = screen(&mut h, -14.0, 14.0);
+    let to = screen(&mut h, 14.0, -14.0);
+    h.frame_with(finger(egui::TouchPhase::Start, from));
+    h.frame_with(finger(egui::TouchPhase::End, from));
+    h.frame_with(finger(egui::TouchPhase::Start, from));
+    h.frames(3);
+    for step in 1..=4 {
+        h.frame_with(finger(egui::TouchPhase::Move, from + (to - from) * (step as f32 / 4.0)));
+    }
+    h.frame_with(finger(egui::TouchPhase::End, to));
+    h.frames(5);
+    assert!(h.app.session.selection.len() >= 2, "{:?}", h.app.session.selection);
+}
+
+#[test]
+fn a_rectangle_s_boxes_take_the_number_pad() {
+    let pad_key = |label: &str| {
+        let suffix = format!(":{label}");
+        solidcraft_ui_registry::handles("dialog:button:").into_iter().find(|(key, _)| key.ends_with(&suffix)).map(|(_, at)| at)
+    };
+    let mut h = phone();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.frames(30);
+    h.app.start("sketch.rectangle.two_point");
+    h.frames(5);
+    let corner = pos2(120.0, 420.0);
+    h.frame_with(finger(egui::TouchPhase::Start, corner));
+    h.frame_with(finger(egui::TouchPhase::End, corner));
+    h.frames(8);
+    assert_eq!(h.app.tool.as_ref().map(|t| (t.pts.len(), t.dims.len())), Some((1, 2)));
+    let width = h.ctx.memory(|m| m.area_rect(egui::Id::unique(("sc_dim_area", 0_usize)))).expect("the Width box").center();
+    h.frame_with(finger(egui::TouchPhase::Start, width));
+    h.frames(2);
+    h.frame_with(finger(egui::TouchPhase::End, width));
+    h.frames(8);
+    assert!(pad_key("8").is_some(), "no number pad under the box");
+    let press = |h: &mut Harness, label: &str| {
+        let at = pad_key(label).unwrap_or_else(|| panic!("the pad's {label} key"));
+        h.step(&json!({"click": at})).unwrap();
+        h.frames(3);
+    };
+    for label in ["Clear", "4", "0"] {
+        press(&mut h, label);
+    }
+    tap(&mut h, handle_at("mobile:pad:next").expect("Next"));
+    for label in ["Clear", "2", "0"] {
+        press(&mut h, label);
+    }
+    let typed: Vec<String> = h.app.tool.as_ref().map(|t| t.dims.iter().map(|b| b.value.clone()).collect()).unwrap_or_default();
+    assert_eq!(typed, ["40", "20"]);
+}

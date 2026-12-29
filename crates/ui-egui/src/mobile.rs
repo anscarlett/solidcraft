@@ -17,7 +17,7 @@ use crate::toolbar::FileAction;
 use crate::ui_kit::{self, Container, Surface};
 
 /// How far the buttons that stay sit above the bottom edge: clear of the bottom tab.
-const ESSENTIALS_LIFT: f32 = 72.0;
+const ESSENTIALS_LIFT: f32 = 56.0;
 /// How many tools the recent drawer holds.
 const RECENT: usize = 5;
 /// How far inward a finger must pull a tab before its bar opens.
@@ -26,6 +26,11 @@ const SWIPE: f32 = 32.0;
 const DECIDE: f32 = 8.0;
 /// A tab's length along its edge.
 const TAB: f32 = 80.0;
+/// How far above the finger the crosshair aims, so the finger doesn't cover it.
+const AIM_ABOVE: f32 = 80.0;
+/// How soon, and how near, a second tap must land to start a selection box.
+const DOUBLE_TAP_SECS: f64 = 0.35;
+const DOUBLE_TAP_SLOP: f32 = 48.0;
 /// A fingertip target.
 const TOUCH: f32 = 48.0;
 const CELL: Vec2 = Vec2::new(88.0, 68.0);
@@ -78,15 +83,14 @@ impl Bar {
         (length, middle, low, high.max(low))
     }
 
-    /// The part of the window that takes the finger. Top and bottom sit in from the very edge,
-    /// which Android keeps for its status bar and home gesture.
+    /// The part of the window that takes the finger, against its edge.
     fn tab(self, window: Rect, offset: f32) -> Rect {
         let (length, middle, low, high) = self.track(window);
         let at = (middle + offset * length).clamp(low, high);
         let (flat, upright) = (vec2(TAB, TOUCH), vec2(40.0, TAB));
         match self {
-            Bar::Bottom => Rect::from_center_size(pos2(at, window.bottom() - 40.0), flat),
-            Bar::Top => Rect::from_center_size(pos2(at, window.top() + 40.0), flat),
+            Bar::Bottom => Rect::from_center_size(pos2(at, window.bottom() - TOUCH / 2.0), flat),
+            Bar::Top => Rect::from_center_size(pos2(at, window.top() + TOUCH / 2.0), flat),
             Bar::Left => Rect::from_center_size(pos2(window.left() + 20.0, at), upright),
             Bar::Right => Rect::from_center_size(pos2(window.right() - 20.0, at), upright),
         }
@@ -95,7 +99,8 @@ impl Bar {
     /// The tab as drawn, inside the part that takes the finger.
     fn face(self, tab: Rect) -> Rect {
         match self {
-            Bar::Bottom | Bar::Top => Rect::from_center_size(tab.center(), vec2(72.0, 24.0)),
+            Bar::Bottom => Rect::from_min_size(pos2(tab.center().x - 36.0, tab.bottom() - 20.0), vec2(72.0, 20.0)),
+            Bar::Top => Rect::from_min_size(pos2(tab.center().x - 36.0, tab.top()), vec2(72.0, 20.0)),
             Bar::Left => Rect::from_min_size(pos2(tab.left(), tab.center().y - 36.0), vec2(20.0, 72.0)),
             Bar::Right => Rect::from_min_size(pos2(tab.right() - 20.0, tab.center().y - 36.0), vec2(20.0, 72.0)),
         }
@@ -128,6 +133,14 @@ pub struct State {
     /// Shift and Ctrl held down from the key row, and what the input was last told.
     held: egui::Modifiers,
     told: egui::Modifiers,
+    /// A finger held still draws a selection box, as on the desktop, instead of aiming.
+    pub hold_box: bool,
+    /// Where the crosshair is, while a finger aims it.
+    pub(crate) aim: Option<egui::Pos2>,
+    /// The press now held is the second of a double tap: dragged, it draws a selection box.
+    pub(crate) boxing: bool,
+    /// When and where the last short tap lifted.
+    last_tap: Option<(f64, egui::Pos2)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -143,11 +156,27 @@ impl State {
         Self { on, ..Self::default() }
     }
 
-    /// Where the tabs sit and the recent tools, for the host to save.
+    /// Whether a finger held still aims the crosshair.
+    pub(crate) fn aims(&self) -> bool {
+        self.on && !self.hold_box && !self.boxing
+    }
+
+    /// A short tap lifted at `at`.
+    pub(crate) fn tapped(&mut self, now: f64, at: egui::Pos2) {
+        self.last_tap = Some((now, at));
+    }
+
+    /// Whether a press at `at` is the second of a double tap.
+    pub(crate) fn taps_again(&self, now: f64, at: egui::Pos2) -> bool {
+        self.on && self.last_tap.is_some_and(|(then, last)| now - then <= DOUBLE_TAP_SECS && at.distance(last) <= DOUBLE_TAP_SLOP)
+    }
+
+    /// Where the tabs sit, the recent tools and what a hold does, for the host to save.
     pub fn saved_text(&self) -> String {
         let tabs = self.tabs.map(|offset| offset.to_string()).join(" ");
         let [model, sketch] = &self.recent;
-        format!("{tabs}\n{}\n{}", model.join(" "), sketch.join(" "))
+        let hold = if self.hold_box { "box" } else { "aim" };
+        format!("{tabs}\n{}\n{}\n{hold}", model.join(" "), sketch.join(" "))
     }
 
     /// Restore what [`State::saved_text`] had. Anything unreadable is left out.
@@ -160,8 +189,11 @@ impl State {
                 *tab = offset.clamp(-0.5, 0.5);
             }
         }
-        for (recent, line) in self.recent.iter_mut().zip(lines) {
+        for (recent, line) in self.recent.iter_mut().zip(lines.by_ref()) {
             *recent = line.split_whitespace().filter(|id| solidcraft_engine::find_command(id).is_some()).take(RECENT).map(str::to_owned).collect();
+        }
+        if let Some(hold) = lines.next() {
+            self.hold_box = hold == "box";
         }
     }
 }
@@ -179,6 +211,30 @@ pub(crate) fn used(app: &mut SolveApp, id: &str) {
     recent.retain(|seen| seen != id);
     recent.insert(0, id.to_owned());
     recent.truncate(RECENT);
+}
+
+/// Where the crosshair is for a finger at `finger`.
+pub(crate) fn aim_from(finger: egui::Pos2) -> egui::Pos2 {
+    finger - vec2(0.0, AIM_ABOVE)
+}
+
+/// Tap at `at` next frame, as a finger would there: whatever a tap does, the crosshair does.
+pub(crate) fn tap_at(app: &mut SolveApp, at: egui::Pos2) {
+    let modifiers = app.mobile.held;
+    app.synthetic.push(egui::Event::PointerMoved(at));
+    for pressed in [true, false] {
+        app.synthetic.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers });
+    }
+}
+
+fn crosshair(ctx: &egui::Context, at: egui::Pos2) {
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::unique("sc_mobile_aim")));
+    let stroke = ctx.global_style().visuals.selection.stroke;
+    painter.circle_stroke(at, 14.0, stroke);
+    for arm in [vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0)] {
+        painter.line_segment([at + arm * 4.0, at + arm * 28.0], stroke);
+    }
+    crate::scenario::publish_target("mobile:aim", Rect::from_center_size(at, Vec2::splat(28.0)));
 }
 
 /// Put the running tool down, keeping what it drew; with none running, clear the selection.
@@ -271,6 +327,9 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let window = ctx.content_rect();
     if !window.is_positive() || !window.is_finite() {
         return;
+    }
+    if let Some(at) = app.mobile.aim {
+        crosshair(ctx, at);
     }
     match app.mobile.open {
         None => {
@@ -522,6 +581,13 @@ fn actions(app: &mut SolveApp, ui: &mut egui::Ui) {
                     app.start(id);
                     done = true;
                 }
+            }
+            let hold = if app.mobile.hold_box { "Hold: box" } else { "Hold: aim" };
+            ui.spacing_mut().interact_size.y = TOUCH;
+            let toggle = ui_kit::button(ui, solidcraft_ui_text::tr_label(hold), ui_kit::Button::Normal);
+            crate::scenario::publish_target("mobile:action:hold", toggle.rect);
+            if toggle.clicked() {
+                app.mobile.hold_box = !app.mobile.hold_box;
             }
             if icon(ui, "settings", "Preferences", "settings", false) {
                 crate::prefs::open_at(app, 0);

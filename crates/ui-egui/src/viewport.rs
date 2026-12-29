@@ -11259,6 +11259,8 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             // A part dragged in from the parts library lands in the design, not on a face.
             && !design_dragged
     });
+    // The highlight follows a phone's crosshair, not the finger below it.
+    let picked = picked.map(|p| app.mobile.aim.unwrap_or(p));
     let hits = picked
         .map(|p| {
             if primary_down || swatch_released || resp.clicked() || resp.secondary_clicked() {
@@ -11838,7 +11840,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     if let Some(p) = hover.filter(|_| inside && !finger_double_tap) {
         let pen_select = resp.clicked_by(egui::PointerButton::Primary) && crate::pencil::is_pen_release(app.pen_release, p);
         if app.tool.is_some() && !freehand {
-            crate::tools::on_hover(app, &proj, p, mods.shift);
+            crate::tools::on_hover(app, &proj, app.mobile.aim.unwrap_or(p), mods.shift);
         }
         // Trim also trims by press and drag across the pieces to remove (its own release handling,
         // so not a click that moved on the way below).
