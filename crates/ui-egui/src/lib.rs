@@ -5985,6 +5985,7 @@ impl SolveApp {
         self.viewport.pen_line_lost = false;
         let later = self.control_click.remap(&mut raw.events);
         self.synthetic_input(raw);
+        mobile::hold_keys(self, raw);
         finite_input(raw);
         self.hold_click_after_typing(raw);
         self.held_click.extend(later);

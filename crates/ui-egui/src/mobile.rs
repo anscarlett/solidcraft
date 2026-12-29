@@ -1,5 +1,5 @@
 //! The mobile interface (fork): the model fills the window, tools wait in bars that are swiped
-//! in from an edge. Select, undo, redo, command search and the last tools used stay on screen.
+//! in from an edge. Select, undo, redo, command search, the last tools used and a row of keys stay on screen.
 //!
 //! Each edge has a thumb tab: pull it inward, or tap it, to open that edge's bar, and slide it
 //! along the edge to put it where the thumb rests. Bottom: tools. Left: model tree and history.
@@ -123,8 +123,17 @@ pub struct State {
     group: usize,
     /// The last tools used, newest first: in the model, then in a sketch.
     recent: [Vec<String>; 2],
-    /// Whether the recent drawer is out.
-    drawer: bool,
+    /// The row open above the buttons that stay.
+    drawer: Option<Drawer>,
+    /// Shift and Ctrl held down from the key row, and what the input was last told.
+    held: egui::Modifiers,
+    told: egui::Modifiers,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Drawer {
+    Recent,
+    Keys,
 }
 
 impl State {
@@ -179,6 +188,54 @@ fn select(app: &mut SolveApp) {
     } else if let Err(why) = app.run("select.clear", serde_json::json!({})) {
         app.set_status(why, true);
     }
+}
+
+/// Hold down what the key row has latched: a finger's taps and drags carry it, as a mouse's would.
+pub(crate) fn hold_keys(app: &mut SolveApp, raw: &mut egui::RawInput) {
+    let held = app.mobile.held;
+    if !app.mobile.on || (held.is_none() && app.mobile.told.is_none()) {
+        return;
+    }
+    app.mobile.told = held;
+    for event in &mut raw.events {
+        if let egui::Event::PointerButton { modifiers, .. } = event {
+            *modifiers = *modifiers | held;
+        }
+    }
+    raw.events.insert(0, egui::Event::ModifiersChanged(held));
+}
+
+/// A key from the row, pressed and let go as a keyboard's would be.
+fn press(app: &mut SolveApp, key: egui::Key) {
+    let modifiers = app.mobile.held;
+    for pressed in [true, false] {
+        app.synthetic.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+    }
+}
+
+/// What a phone adds under a number pad: Next, to the following value box, and Constraints,
+/// which enters the value and opens the sketch's constraint tools. Returns the room they took.
+pub(crate) fn pad_extras(app: &mut SolveApp, ui: &mut egui::Ui) -> Rect {
+    let sketching = app.session.active_sketch.is_some();
+    let row = ui.horizontal(|ui| {
+        ui.spacing_mut().interact_size.y = TOUCH;
+        let next = ui_kit::button(ui, solidcraft_ui_text::tr_label("Next"), ui_kit::Button::Normal);
+        crate::scenario::publish_target("mobile:pad:next", next.rect);
+        if next.clicked() {
+            press(app, egui::Key::Tab);
+        }
+        if sketching {
+            let constrain = ui_kit::button(ui, solidcraft_ui_text::tr_label("Constraints"), ui_kit::Button::Normal);
+            crate::scenario::publish_target("mobile:pad:constraints", constrain.rect);
+            if constrain.clicked() {
+                press(app, egui::Key::Enter);
+                app.mobile.group =
+                    groups(app).iter().position(|group| group.commands.iter().any(|c| c.id.starts_with("sketch.constraint."))).unwrap_or_default();
+                app.mobile.open = Some(Bar::Bottom);
+            }
+        }
+    });
+    row.response.rect
 }
 
 /// The model over the whole window, without the desktop's panels, ribbon or status bar.
@@ -491,6 +548,15 @@ fn icon(ui: &mut egui::Ui, art: &str, name: &str, key: &str, lit: bool) -> bool 
         for x in [-10.0, 0.0, 10.0] {
             ui.painter().circle_filled(rect.center() + vec2(x, 0.0), 3.0, ui.visuals().text_color());
         }
+    } else if art == "keys" {
+        // Nor this: a keyboard.
+        let colour = ui.visuals().text_color();
+        let board = Rect::from_center_size(rect.center(), vec2(30.0, 20.0));
+        ui.painter().rect_stroke(board, 3.0, egui::Stroke::new(1.5, colour), egui::StrokeKind::Inside);
+        for (x, y) in [(-8.0, -4.0), (0.0, -4.0), (8.0, -4.0)] {
+            ui.painter().circle_filled(rect.center() + vec2(x, y), 1.5, colour);
+        }
+        ui.painter().rect_filled(Rect::from_center_size(rect.center() + vec2(0.0, 4.0), vec2(16.0, 3.0)), 1.0, colour);
     } else {
         crate::icons::paint_icon(ui.painter(), rect.shrink(t.space_12), find_icon(art), 1.0);
     }
@@ -515,7 +581,7 @@ fn essentials(app: &mut SolveApp, ctx: &egui::Context, window: Rect) {
         return;
     }
     let t = Tokens::get();
-    let size = strip_size(5);
+    let size = strip_size(6);
     let rect = Rect::from_min_size(pos2(window.left() + t.space_12, window.bottom() - ESSENTIALS_LIFT - size.y), size);
     let recent: Vec<&'static CommandSpec> = app
         .mobile
@@ -538,24 +604,68 @@ fn essentials(app: &mut SolveApp, ctx: &egui::Context, window: Rect) {
         if icon(row, "search", "Search commands", "search", false) {
             app.start("ui.palette");
         }
-        if icon(row, "recent", "Recent tools", "recent", app.mobile.drawer) {
-            app.mobile.drawer = !app.mobile.drawer;
+        for (drawer, art, name) in [(Drawer::Recent, "recent", "Recent tools"), (Drawer::Keys, "keys", "Keys")] {
+            let out = app.mobile.drawer == Some(drawer);
+            if icon(row, art, name, art, out) {
+                app.mobile.drawer = (!out).then_some(drawer);
+            }
         }
     });
-    if !app.mobile.drawer || recent.is_empty() {
-        return;
+    match app.mobile.drawer {
+        Some(Drawer::Recent) if !recent.is_empty() => recent_row(app, ctx, rect, recent),
+        Some(Drawer::Keys) => key_row(app, ctx, rect),
+        _ => {}
     }
+}
+
+fn recent_row(app: &mut SolveApp, ctx: &egui::Context, below: Rect, recent: Vec<&'static CommandSpec>) {
+    let t = Tokens::get();
     let size = strip_size(recent.len());
-    let drawer = Rect::from_min_size(pos2(rect.left(), rect.top() - t.space_4 - size.y), size);
+    let drawer = Rect::from_min_size(pos2(below.left(), below.top() - t.space_4 - size.y), size);
     strip(ctx, "sc_mobile_recent", drawer, |row| {
         for command in recent {
             let running = app.tool.as_ref().is_some_and(|tool| tool.cmd == command.id);
             if icon(row, command.icon, command.label, command.id, running) {
-                app.mobile.drawer = false;
+                app.mobile.drawer = None;
                 app.start(command.id);
             }
         }
     });
+}
+
+/// Esc, Delete and Enter, and Shift and Ctrl to latch.
+fn key_row(app: &mut SolveApp, ctx: &egui::Context, below: Rect) {
+    let t = Tokens::get();
+    let size = strip_size(5);
+    let rect = Rect::from_min_size(pos2(below.left(), below.top() - t.space_4 - size.y), size);
+    strip(ctx, "sc_mobile_keys", rect, |row| {
+        if key(row, "Esc", "esc", false) {
+            press(app, egui::Key::Escape);
+        }
+        if key(row, "Shift", "shift", app.mobile.held.shift) {
+            app.mobile.held.shift = !app.mobile.held.shift;
+        }
+        if key(row, "Ctrl", "ctrl", app.mobile.held.ctrl) {
+            let on = !app.mobile.held.ctrl;
+            // Ctrl is the command key everywhere a phone runs.
+            (app.mobile.held.ctrl, app.mobile.held.command) = (on, on);
+        }
+        if key(row, "Del", "delete", false) {
+            press(app, egui::Key::Delete);
+        }
+        if key(row, "Enter", "enter", false) {
+            press(app, egui::Key::Enter);
+        }
+    });
+}
+
+/// A key with its name on it, lit while latched.
+fn key(ui: &mut egui::Ui, name: &str, id: &str, lit: bool) -> bool {
+    let style = if lit { ui_kit::Button::SmallSelected } else { ui_kit::Button::Ghost };
+    ui.spacing_mut().interact_size = Vec2::splat(TOUCH);
+    let response = ui.allocate_ui(Vec2::splat(TOUCH), |ui| ui_kit::button(ui, name, style)).inner;
+    crate::scenario::publish_target(&format!("mobile:action:{id}"), response.rect);
+    response.clicked()
 }
 
 /// The room a floating row of `buttons` takes.
