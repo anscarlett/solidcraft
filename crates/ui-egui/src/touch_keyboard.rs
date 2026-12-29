@@ -65,7 +65,7 @@ pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
         && from != to
     {
         s.tapped = Some(to);
-        ctx.data_mut(|data| data.remove_temp::<egui::Id>(next_id()));
+        ctx.data_mut(|data| data.remove::<egui::Id>(next_id()));
     }
     let mut pad = None;
     if let Some(id) = focused.filter(|_| by_hand) {
