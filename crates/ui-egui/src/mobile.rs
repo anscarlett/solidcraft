@@ -2,7 +2,8 @@
 //! in from an edge. Select, undo, redo, command search, the last tools used and a row of keys stay on screen.
 //!
 //! Each edge has a round thumb tab: tap it to open that edge's bar, and drag it along the edge
-//! to put it where the thumb rests (unless the tabs are locked). Bottom: tools. Left: model tree and history.
+//! to put it where the thumb rests (unless the tabs are locked). A bar's pin keeps it open, smaller,
+//! while the model stays in reach. Bottom: tools. Left: model tree and history.
 //! Top: document and view actions. Right: looking and measuring.
 //!
 //! A phone has no Shift key, so a tap on geometry adds it to the selection or takes it out again
@@ -18,6 +19,11 @@ use crate::ui_kit::{self, Container, Surface};
 
 /// How far the buttons that stay sit above the bottom edge: clear of the bottom tab.
 const ESSENTIALS_LIFT: f32 = 56.0;
+/// How much room a pinned bar takes: the bottom one a row of tools, the top one all it has, a
+/// side one this wide.
+const PINNED_BOTTOM: f32 = 180.0;
+const TOP_BAR: f32 = 3.0 * TOUCH + 24.0;
+const PINNED_SIDE: f32 = 200.0;
 /// How many tools the recent drawer holds.
 const RECENT: usize = 5;
 /// How far a finger moves before a tab starts to slide.
@@ -134,6 +140,8 @@ pub struct State {
     opacity: usize,
     /// Tabs stay where they are.
     pub locked: bool,
+    /// The bars kept open, in the order of `Bar::ALL`.
+    pinned: [bool; 4],
     /// Whether a number pad is docked at the top; unset while none shows.
     pub(crate) pad_top: Option<bool>,
     /// Frames since a pad last showed: moving to the next field takes one or two without it.
@@ -170,6 +178,30 @@ impl State {
         Self { on, ..Self::default() }
     }
 
+    pub fn pinned(&self, bar: Bar) -> bool {
+        Bar::ALL.into_iter().zip(self.pinned).any(|(at, pinned)| at == bar && pinned)
+    }
+
+    fn set_pinned(&mut self, bar: Bar, on: bool) {
+        for (at, pinned) in Bar::ALL.into_iter().zip(self.pinned.iter_mut()) {
+            if at == bar {
+                *pinned = on;
+            }
+        }
+    }
+
+    /// `window` less the pinned bars along its top and bottom: where a number pad docks.
+    pub(crate) fn room(&self, window: Rect) -> Rect {
+        let mut room = window;
+        if self.pinned(Bar::Top) {
+            room.min.y += TOP_BAR;
+        }
+        if self.pinned(Bar::Bottom) {
+            room.max.y -= PINNED_BOTTOM;
+        }
+        room
+    }
+
     fn scale(&self) -> f32 {
         SCALES.get(self.scale).copied().unwrap_or(1.0)
     }
@@ -199,7 +231,8 @@ impl State {
         let [model, sketch] = &self.recent;
         let hold = if self.hold_box { "box" } else { "aim" };
         let lock = u8::from(self.locked);
-        format!("{tabs}\n{}\n{}\n{hold}\n{} {} {lock}", model.join(" "), sketch.join(" "), self.scale, self.opacity)
+        let pins: String = self.pinned.iter().map(|pinned| if *pinned { '1' } else { '0' }).collect();
+        format!("{tabs}\n{}\n{}\n{hold}\n{} {} {lock} {pins}", model.join(" "), sketch.join(" "), self.scale, self.opacity)
     }
 
     /// Restore what [`State::saved_text`] had. Anything unreadable is left out.
@@ -218,7 +251,13 @@ impl State {
         if let Some(hold) = lines.next() {
             self.hold_box = hold == "box";
         }
-        let mut look = lines.next().unwrap_or_default().split_whitespace().map_while(|word| word.parse::<usize>().ok());
+        let look_line = lines.next().unwrap_or_default();
+        if let Some(pins) = look_line.split_whitespace().nth(3) {
+            for (pinned, saved) in self.pinned.iter_mut().zip(pins.chars()) {
+                *pinned = saved == '1';
+            }
+        }
+        let mut look = look_line.split_whitespace().take(3).map_while(|word| word.parse::<usize>().ok());
         if let (Some(scale), Some(opacity), Some(lock)) = (look.next(), look.next(), look.next()) {
             (self.scale, self.opacity, self.locked) = (scale % SCALES.len(), opacity % OPACITIES.len(), lock == 1);
         }
@@ -369,10 +408,15 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     if let Some(at) = app.mobile.aim {
         crosshair(ctx, at);
     }
-    match app.mobile.open {
+    // A pinned bar is open already (the number pad's Constraints button asks for the tools).
+    if app.mobile.open.is_some_and(|bar| app.mobile.pinned(bar)) {
+        app.mobile.open = None;
+    }
+    let open = app.mobile.open;
+    match open {
         None => {
             for (index, bar) in Bar::ALL.into_iter().enumerate() {
-                if tab(app, ctx, window, index, bar) {
+                if !app.mobile.pinned(bar) && tab(app, ctx, window, index, bar) {
                     app.mobile.open = Some(bar);
                     app.mobile.grip = None;
                 }
@@ -390,6 +434,11 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
             if close || ctx.input(|i| i.key_pressed(egui::Key::BrowserBack)) {
                 app.mobile.open = None;
             }
+        }
+    }
+    for bar in Bar::ALL {
+        if app.mobile.pinned(bar) {
+            open_bar(app, ctx, window, bar);
         }
     }
 }
@@ -442,23 +491,38 @@ fn tab(app: &mut SolveApp, ctx: &egui::Context, window: Rect, index: usize, bar:
 
 fn open_bar(app: &mut SolveApp, ctx: &egui::Context, window: Rect, bar: Bar) {
     let t = Tokens::get();
-    let side = (window.width() * 0.85).min(340.0);
+    let pinned = app.mobile.pinned(bar);
+    let side = if pinned { (window.width() * 0.45).min(PINNED_SIDE) } else { (window.width() * 0.85).min(340.0) };
     let opacity = app.mobile.opacity();
+    let bottom = if pinned { PINNED_BOTTOM } else { (window.height() * 0.5).min(300.0) };
+    // A side bar stops short of the pinned bars above and below it.
+    let room = app.mobile.room(window);
     let rect = match bar {
-        Bar::Bottom => Rect::from_min_max(pos2(window.left(), window.bottom() - (window.height() * 0.5).min(300.0)), window.max),
-        Bar::Left => Rect::from_min_size(window.min, vec2(side, window.height())),
-        Bar::Right => Rect::from_min_max(pos2(window.right() - side, window.top()), window.max),
-        Bar::Top => Rect::from_min_size(window.min, vec2(window.width(), 3.0 * TOUCH + 2.0 * t.space_12)),
+        Bar::Bottom => Rect::from_min_max(pos2(window.left(), window.bottom() - bottom), window.max),
+        Bar::Left => Rect::from_min_size(room.min, vec2(side, room.height())),
+        Bar::Right => Rect::from_min_max(pos2(room.right() - side, room.top()), room.max),
+        Bar::Top => Rect::from_min_size(window.min, vec2(window.width(), TOP_BAR)),
     };
     let container = Container::new(ctx, Surface::Navigation);
     let frame = container.frame(ctx, t.panel, crate::frame::Side::Right);
-    container.area(Id::unique("sc_mobile_bar")).order(egui::Order::Foreground).fixed_pos(rect.min).fade_in(false).show(ctx, |ui| {
+    container.area(Id::unique(("sc_mobile_bar", bar.name()))).order(egui::Order::Foreground).fixed_pos(rect.min).fade_in(false).show(ctx, |ui| {
         ui.set_opacity(opacity);
         // Take presses between the buttons, so they don't close the bar.
         ui.interact(rect, ui.scope_id().with("back"), Sense::click_and_drag());
         Container::paint_frame(ui.painter(), frame, rect);
         crate::scenario::publish_rect(&format!("mobile:bar:{}", bar.name()), rect);
-        let inner = rect.shrink(t.space_12);
+        // The pin takes a column of a bar across the window, and a row of one down a side.
+        let mut inner = rect.shrink(t.space_12);
+        let pin = Rect::from_min_size(pos2(inner.right() - TOUCH, inner.top()), Vec2::splat(TOUCH));
+        match bar {
+            Bar::Bottom | Bar::Top => inner.max.x -= TOUCH + t.space_4,
+            Bar::Left | Bar::Right => inner.min.y += TOUCH + t.space_4,
+        }
+        let mut corner = ui.new_child(egui::UiBuilder::new().id_salt("mobile_pin").max_rect(pin));
+        if icon(&mut corner, TOUCH, "pin", "Keep open", &format!("pin:{}", bar.name()), pinned) {
+            app.mobile.set_pinned(bar, !pinned);
+            app.mobile.open = None;
+        }
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
         child.set_clip_rect(inner);
         match bar {
@@ -671,6 +735,11 @@ fn icon(ui: &mut egui::Ui, side: f32, art: &str, name: &str, key: &str, lit: boo
         for x in [-10.0, 0.0, 10.0] {
             ui.painter().circle_filled(rect.center() + vec2(x, 0.0), 3.0, ui.visuals().text_color());
         }
+    } else if art == "pin" {
+        // Nor this: a drawing pin.
+        let colour = ui.visuals().text_color();
+        ui.painter().circle_filled(rect.center() - vec2(0.0, 5.0), 7.0, colour);
+        ui.painter().line_segment([rect.center() + vec2(0.0, 2.0), rect.center() + vec2(0.0, 13.0)], egui::Stroke::new(2.0, colour));
     } else if art == "keys" {
         // Nor this: a keyboard.
         let colour = ui.visuals().text_color();
@@ -712,7 +781,8 @@ fn essentials(app: &mut SolveApp, ctx: &egui::Context, window: Rect) {
     let side = (TOUCH * app.mobile.scale()).min(fits);
     let opacity = app.mobile.opacity();
     let size = strip_size(count, side);
-    let rect = Rect::from_min_size(pos2(window.left() + t.space_12, window.bottom() - ESSENTIALS_LIFT - size.y), size);
+    let lift = if app.mobile.pinned(Bar::Bottom) { PINNED_BOTTOM + t.space_4 } else { ESSENTIALS_LIFT };
+    let rect = Rect::from_min_size(pos2(window.left() + t.space_12, window.bottom() - lift - size.y), size);
     let recent: Vec<&'static CommandSpec> = app
         .mobile
         .recent

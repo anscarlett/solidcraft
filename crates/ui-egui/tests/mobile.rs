@@ -78,7 +78,7 @@ fn a_tab_slides_along_its_edge_unless_locked() {
     drag(&mut h, from, vec2(-90.0, 0.0));
     assert!((tab("bottom") - from).length() < 2.0, "a locked tab slid");
     let saved = h.app.mobile.saved_text();
-    assert!(saved.ends_with("1 1 1"), "{saved}");
+    assert!(saved.ends_with("1 1 1 0000"), "{saved}");
     let mut again = phone();
     again.app.mobile.load(&saved);
     assert_eq!(again.app.mobile.saved_text(), saved);
@@ -307,4 +307,30 @@ fn a_rectangle_s_boxes_take_the_number_pad() {
     let typed: Vec<String> = h.app.tool.as_ref().map(|t| t.dims.iter().map(|b| b.value.clone()).collect()).unwrap_or_default();
     assert_eq!(typed, ["40", "20"]);
     assert_eq!(pad_key("8"), stays, "the pad moved while typing");
+}
+
+#[test]
+fn a_pinned_bar_stays_open_beside_the_model() {
+    let mut h = phone();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.frames(30);
+    let at = tab("bottom");
+    tap(&mut h, at);
+    tap(&mut h, handle_at("mobile:action:pin:bottom").expect("pin"));
+    assert!(h.app.mobile.pinned(Bar::Bottom));
+    assert_eq!(h.app.mobile.open, None);
+    // Choosing a tool leaves it there, and the floating bar sits above it and still works.
+    tap(&mut h, handle_at("mobile:tool:sketch.line").expect("line"));
+    assert_eq!(h.app.tool.as_ref().map(|t| t.cmd), Some("sketch.line"));
+    assert!(handle_at("mobile:tool:sketch.line").is_some(), "the bar closed");
+    // The model above it takes a tap.
+    tap(&mut h, pos2(206.0, 300.0));
+    assert_eq!(h.app.tool.as_ref().map(|t| t.pts.len()), Some(1));
+    tap(&mut h, handle_at("mobile:action:select").expect("select"));
+    assert!(h.app.tool.is_none());
+    let mut again = phone();
+    again.app.mobile.load(&h.app.mobile.saved_text());
+    assert!(again.app.mobile.pinned(Bar::Bottom));
+    tap(&mut h, handle_at("mobile:action:pin:bottom").expect("pin"));
+    assert!(!h.app.mobile.pinned(Bar::Bottom));
 }
