@@ -21,49 +21,75 @@ fn drag(h: &mut Harness, from: egui::Pos2, by: egui::Vec2) {
     h.frames(3);
 }
 
+const BARS: [(Bar, &str, egui::Vec2); 4] = [
+    (Bar::Bottom, "bottom", vec2(0.0, -100.0)),
+    (Bar::Left, "left", vec2(100.0, 0.0)),
+    (Bar::Top, "top", vec2(0.0, 100.0)),
+    (Bar::Right, "right", vec2(-100.0, 0.0)),
+];
+
+fn tab(name: &str) -> egui::Pos2 {
+    handle_at(&format!("mobile:tab:{name}")).expect("tab")
+}
+
+fn close(h: &mut Harness, bar: Bar) {
+    let outside = match bar {
+        Bar::Bottom => pos2(206.0, 150.0),
+        Bar::Right => pos2(20.0, 700.0),
+        Bar::Left | Bar::Top => pos2(390.0, 700.0),
+    };
+    h.step(&json!({"click": [outside.x, outside.y]})).unwrap();
+    h.frames(3);
+    assert_eq!(h.app.mobile.open, None, "{bar:?} stayed open");
+}
+
 #[test]
-fn swipes_from_all_four_edges_open_their_bars_and_a_tap_closes_them() {
+fn pulling_or_tapping_a_tab_opens_its_bar() {
     let mut h = phone();
-    for (bar, from, by) in [
-        (Bar::Bottom, pos2(206.0, 870.0), vec2(0.0, -150.0)),
-        (Bar::Left, pos2(8.0, 400.0), vec2(150.0, 0.0)),
-        (Bar::Top, pos2(206.0, 8.0), vec2(0.0, 150.0)),
-        (Bar::Right, pos2(404.0, 400.0), vec2(-150.0, 0.0)),
-    ] {
+    for (bar, name, inward) in BARS {
         assert_eq!(h.app.mobile.open, None);
-        drag(&mut h, from, by);
-        assert_eq!(h.app.mobile.open, Some(bar));
-        let tap = match bar {
-            Bar::Bottom => pos2(206.0, 150.0),
-            Bar::Right => pos2(20.0, 700.0),
-            Bar::Left | Bar::Top => pos2(390.0, 700.0),
-        };
-        h.step(&json!({"click": [tap.x, tap.y]})).unwrap();
+        let from = tab(name);
+        drag(&mut h, from, inward);
+        assert_eq!(h.app.mobile.open, Some(bar), "pull");
+        close(&mut h, bar);
+        let at = tab(name);
+        h.step(&json!({"click": [at.x, at.y]})).unwrap();
         h.frames(3);
-        assert_eq!(h.app.mobile.open, None, "{bar:?} stayed open");
-    }
-}
-
-/// Android takes swipes that start at the very edge, so ones further in count too.
-#[test]
-fn a_swipe_that_starts_clear_of_androids_gestures_opens_the_bar() {
-    for (bar, from, by) in [
-        (Bar::Bottom, pos2(206.0, 828.0), vec2(0.0, -150.0)),
-        (Bar::Top, pos2(206.0, 56.0), vec2(0.0, 150.0)),
-        (Bar::Left, pos2(40.0, 400.0), vec2(150.0, 0.0)),
-        (Bar::Right, pos2(372.0, 400.0), vec2(-150.0, 0.0)),
-    ] {
-        let mut h = phone();
-        drag(&mut h, from, by);
-        assert_eq!(h.app.mobile.open, Some(bar));
+        assert_eq!(h.app.mobile.open, Some(bar), "tap");
+        close(&mut h, bar);
     }
 }
 
 #[test]
-fn a_drag_from_the_middle_opens_nothing() {
+fn a_tab_slides_along_its_edge_and_stays() {
     let mut h = phone();
-    drag(&mut h, pos2(206.0, 446.0), vec2(0.0, -200.0));
-    assert_eq!(h.app.mobile.open, None);
+    for (bar, name, inward) in BARS {
+        let along = if inward.x == 0.0 { vec2(90.0, 0.0) } else { vec2(0.0, 90.0) };
+        let from = tab(name);
+        drag(&mut h, from, along);
+        assert_eq!(h.app.mobile.open, None, "sliding {name} opened it");
+        let now = tab(name);
+        assert!((now - from - along).length() < 2.0, "{name} went from {from:?} to {now:?}");
+        drag(&mut h, now, inward);
+        assert_eq!(h.app.mobile.open, Some(bar));
+        close(&mut h, bar);
+    }
+    let saved = h.app.mobile.tabs_text();
+    let mut again = phone();
+    again.app.mobile.load_tabs(&saved);
+    assert_eq!(again.app.mobile.tabs_text(), saved);
+    again.app.mobile.load_tabs("nonsense NaN inf");
+    assert_eq!(again.app.mobile.tabs_text(), saved);
+}
+
+/// Only the tabs take the finger, so the rest of each edge still turns the model.
+#[test]
+fn a_drag_away_from_the_tabs_opens_nothing() {
+    let mut h = phone();
+    for (from, by) in [(pos2(206.0, 446.0), vec2(0.0, -200.0)), (pos2(8.0, 200.0), vec2(150.0, 0.0)), (pos2(40.0, 8.0), vec2(0.0, 150.0))] {
+        drag(&mut h, from, by);
+        assert_eq!(h.app.mobile.open, None);
+    }
 }
 
 #[test]

@@ -1,9 +1,9 @@
 //! The mobile interface (fork): the model fills the window, tools wait in bars that are swiped
 //! in from an edge, and only undo, redo and command search stay on screen.
 //!
-//! Bottom: tools. Left: model tree and history. Top: document and view actions. Right: looking and
-//! measuring. Android's own edge gestures sit at the window's very edges, so every swipe may start
-//! a little way in, where a handle shows.
+//! Each edge has a thumb tab: pull it inward, or tap it, to open that edge's bar, and slide it
+//! along the edge to put it where the thumb rests. Bottom: tools. Left: model tree and history.
+//! Top: document and view actions. Right: looking and measuring.
 
 use egui::{Color32, Id, Rect, Sense, Vec2, pos2, vec2};
 use solidcraft_engine::CommandSpec;
@@ -13,15 +13,14 @@ use crate::SolveApp;
 use crate::toolbar::FileAction;
 use crate::ui_kit::{self, Container, Surface};
 
-/// How far in from each edge a swipe may start: past what Android keeps for its status bar, home
-/// gesture and Back swipe.
-const SIDE_STRIP: f32 = 56.0;
-const TOP_STRIP: f32 = 72.0;
-const BOTTOM_STRIP: f32 = 88.0;
-/// How far the buttons that stay sit above the bottom edge, clear of the home gesture.
-const ESSENTIALS_LIFT: f32 = 48.0;
-/// How far inward a finger must travel before the bar opens (or closes).
+/// How far the buttons that stay sit above the bottom edge: clear of the bottom tab.
+const ESSENTIALS_LIFT: f32 = 96.0;
+/// How far inward a finger must pull a tab before its bar opens.
 const SWIPE: f32 = 32.0;
+/// How far a finger moves before a tab decides whether it is being pulled or slid.
+const DECIDE: f32 = 8.0;
+/// A tab's length along its edge.
+const TAB: f32 = 80.0;
 /// A fingertip target.
 const TOUCH: f32 = 48.0;
 const CELL: Vec2 = Vec2::new(88.0, 68.0);
@@ -56,28 +55,54 @@ impl Bar {
         }
     }
 
-    fn strip(self, window: Rect) -> Rect {
-        // The side strips stop short of the top and bottom ones.
-        let (top, bottom) = (window.top() + TOP_STRIP, window.bottom() - BOTTOM_STRIP);
+    /// How far `delta` moves along this bar's edge.
+    fn along(self, delta: Vec2) -> f32 {
         match self {
-            Bar::Bottom => Rect::from_min_max(pos2(window.left(), bottom), window.max),
-            Bar::Top => Rect::from_min_max(window.min, pos2(window.right(), top)),
-            Bar::Left => Rect::from_min_max(pos2(window.left(), top), pos2(window.left() + SIDE_STRIP, bottom)),
-            Bar::Right => Rect::from_min_max(pos2(window.right() - SIDE_STRIP, top), pos2(window.right(), bottom)),
+            Bar::Bottom | Bar::Top => delta.x,
+            Bar::Left | Bar::Right => delta.y,
         }
     }
 
-    /// Where to draw the handle that shows a swipe can start here, clear of Android's gestures.
-    fn handle(self, window: Rect) -> Rect {
-        let (flat, upright) = (vec2(40.0, 4.0), vec2(4.0, 40.0));
-        let middle = window.center();
+    /// The edge's length, its middle, and where a tab's centre may sit on it: clear of the
+    /// corners, the other tabs and the buttons that stay.
+    fn track(self, window: Rect) -> (f32, f32, f32, f32) {
+        let (length, middle, low, high) = match self {
+            Bar::Bottom | Bar::Top => (window.width(), window.center().x, window.left() + TAB / 2.0, window.right() - TAB / 2.0),
+            Bar::Left | Bar::Right => (window.height(), window.center().y, window.top() + 120.0, window.bottom() - 196.0),
+        };
+        (length, middle, low, high.max(low))
+    }
+
+    /// The part of the window that takes the finger. Top and bottom sit in from the very edge,
+    /// which Android keeps for its status bar and home gesture.
+    fn tab(self, window: Rect, offset: f32) -> Rect {
+        let (length, middle, low, high) = self.track(window);
+        let at = (middle + offset * length).clamp(low, high);
+        let (flat, upright) = (vec2(TAB, TOUCH), vec2(40.0, TAB));
         match self {
-            Bar::Bottom => Rect::from_center_size(pos2(middle.x, window.bottom() - 64.0), flat),
-            Bar::Top => Rect::from_center_size(pos2(middle.x, window.top() + 48.0), flat),
-            Bar::Left => Rect::from_center_size(pos2(window.left() + 32.0, middle.y), upright),
-            Bar::Right => Rect::from_center_size(pos2(window.right() - 32.0, middle.y), upright),
+            Bar::Bottom => Rect::from_center_size(pos2(at, window.bottom() - 64.0), flat),
+            Bar::Top => Rect::from_center_size(pos2(at, window.top() + 56.0), flat),
+            Bar::Left => Rect::from_center_size(pos2(window.left() + 20.0, at), upright),
+            Bar::Right => Rect::from_center_size(pos2(window.right() - 20.0, at), upright),
         }
     }
+
+    /// The tab as drawn, inside the part that takes the finger.
+    fn face(self, tab: Rect) -> Rect {
+        match self {
+            Bar::Bottom | Bar::Top => Rect::from_center_size(tab.center(), vec2(72.0, 24.0)),
+            Bar::Left => Rect::from_min_size(pos2(tab.left(), tab.center().y - 36.0), vec2(20.0, 72.0)),
+            Bar::Right => Rect::from_min_size(pos2(tab.right() - 20.0, tab.center().y - 36.0), vec2(20.0, 72.0)),
+        }
+    }
+}
+
+/// A finger on a tab.
+#[derive(Clone, Copy)]
+enum Grip {
+    Pull,
+    /// Sliding along the edge, from this offset.
+    Slide(f32),
 }
 
 #[derive(Default)]
@@ -85,6 +110,10 @@ pub struct State {
     /// Whether this interface replaces the desktop one.
     pub on: bool,
     pub open: Option<Bar>,
+    /// Where each tab sits, in the order of `Bar::ALL`: how far from the middle of its edge, as a
+    /// part of the edge's length.
+    tabs: [f32; 4],
+    grip: Option<(Bar, Grip)>,
     /// The tool group shown in the bottom bar.
     group: usize,
 }
@@ -94,6 +123,22 @@ impl State {
     pub(crate) fn detect() -> Self {
         let on = cfg!(target_os = "android") || std::env::var_os("SOLIDCRAFT_MOBILE").is_some();
         Self { on, ..Self::default() }
+    }
+
+    /// Where the tabs sit, for the host to save.
+    pub fn tabs_text(&self) -> String {
+        self.tabs.map(|offset| offset.to_string()).join(" ")
+    }
+
+    /// Put the tabs back where [`State::tabs_text`] had them. Anything unreadable leaves a tab be.
+    pub fn load_tabs(&mut self, text: &str) {
+        for (tab, saved) in self.tabs.iter_mut().zip(text.split_whitespace()) {
+            if let Ok(offset) = saved.parse::<f32>()
+                && offset.is_finite()
+            {
+                *tab = offset.clamp(-0.5, 0.5);
+            }
+        }
     }
 }
 
@@ -125,7 +170,7 @@ pub(crate) fn workspace(app: &mut SolveApp, ui: &mut egui::Ui) {
     }
 }
 
-/// The edge strips, the open bar and the buttons that stay.
+/// The tabs, the open bar and the buttons that stay.
 pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     let window = ctx.content_rect();
     if !window.is_positive() || !window.is_finite() {
@@ -133,9 +178,10 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     }
     match app.mobile.open {
         None => {
-            for bar in Bar::ALL {
-                if swiped(ctx, ("sc_mobile_strip", bar.name()), bar.strip(window), bar.handle(window), |delta| bar.inward(delta)) {
+            for (index, bar) in Bar::ALL.into_iter().enumerate() {
+                if tab(app, ctx, window, index, bar) {
                     app.mobile.open = Some(bar);
+                    app.mobile.grip = None;
                 }
             }
             essentials(app, ctx, window);
@@ -155,17 +201,54 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     }
 }
 
-/// Whether a drag from `strip` has travelled far enough in the direction `along` measures.
-fn swiped(ctx: &egui::Context, id: (&str, &str), strip: Rect, handle: Rect, along: impl Fn(Vec2) -> f32) -> bool {
-    let mut done = false;
-    Container::new(ctx, Surface::Navigation).area(Id::unique(id)).order(egui::Order::Middle).fixed_pos(strip.min).fade_in(false).show(ctx, |ui| {
-        let (rect, response) = ui.allocate_exact_size(strip.size(), Sense::drag());
-        crate::scenario::publish_target(&format!("mobile:strip:{}", id.1), rect);
-        ui.painter().rect_filled(handle, 2.0, ui.visuals().weak_text_color());
-        // Measured while the finger is down: egui has forgotten where it started once it lifts.
-        done = response.total_drag_delta().is_some_and(|delta| along(delta) >= SWIPE);
+/// Draw `bar`'s tab and follow the finger on it. Whether its bar should open.
+fn tab(app: &mut SolveApp, ctx: &egui::Context, window: Rect, index: usize, bar: Bar) -> bool {
+    let t = Tokens::get();
+    let offset = app.mobile.tabs.get(index).copied().unwrap_or_default();
+    let rect = bar.tab(window, offset);
+    let mut open = false;
+    let container = Container::new(ctx, Surface::Navigation);
+    let frame = container.frame(ctx, t.overlay, crate::frame::Side::Right);
+    container.area(Id::unique(("sc_mobile_tab", bar.name()))).order(egui::Order::Middle).fixed_pos(rect.min).fade_in(false).show(ctx, |ui| {
+        let (touch, response) = ui.allocate_exact_size(rect.size(), Sense::click_and_drag());
+        crate::scenario::publish_target(&format!("mobile:tab:{}", bar.name()), touch);
+        let face = bar.face(touch);
+        Container::paint_frame(ui.painter(), frame, face);
+        let grip = if face.width() > face.height() { vec2(32.0, 4.0) } else { vec2(4.0, 32.0) };
+        ui.painter().rect_filled(Rect::from_center_size(face.center(), grip), 2.0, ui.visuals().weak_text_color());
+
+        open = response.clicked();
+        // Read while the finger is down: egui has forgotten where it started once it lifts.
+        let Some(delta) = response.total_drag_delta() else {
+            if app.mobile.grip.is_some_and(|(held, _)| held == bar) {
+                app.mobile.grip = None;
+            }
+            return;
+        };
+        let (length, middle, low, high) = bar.track(window);
+        let held = app.mobile.grip.filter(|(held, _)| *held == bar).map(|(_, grip)| grip);
+        let grip = held.or_else(|| {
+            (delta.length() >= DECIDE).then(|| {
+                if bar.along(delta).abs() > bar.inward(delta).abs() {
+                    Grip::Slide(((middle + offset * length).clamp(low, high) - middle) / length)
+                } else {
+                    Grip::Pull
+                }
+            })
+        });
+        app.mobile.grip = grip.map(|grip| (bar, grip));
+        match grip {
+            Some(Grip::Pull) => open = bar.inward(delta) >= SWIPE,
+            Some(Grip::Slide(from)) => {
+                let at = (middle + from * length + bar.along(delta)).clamp(low, high);
+                if let Some(tab) = app.mobile.tabs.get_mut(index) {
+                    *tab = (at - middle) / length;
+                }
+            }
+            None => {}
+        }
     });
-    done
+    open
 }
 
 fn open_bar(app: &mut SolveApp, ctx: &egui::Context, window: Rect, bar: Bar) {
