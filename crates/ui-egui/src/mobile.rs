@@ -210,6 +210,21 @@ impl State {
         room
     }
 
+    /// Where a number pad docks: [`Self::room`], and on a tall window above the floating bar, so
+    /// that Select and Finish Sketch stay in reach.
+    pub(crate) fn pad_room(&self, window: Rect) -> Rect {
+        let mut room = self.room(window);
+        if tall(window) {
+            room.max.y = window.max.y - self.lift() - TOUCH * self.scale() - 16.0;
+        }
+        room
+    }
+
+    /// How far the floating bar sits above the window's bottom.
+    fn lift(&self) -> f32 {
+        if self.pinned(Bar::Bottom) { PINNED_BOTTOM + Tokens::get().space_4 } else { ESSENTIALS_LIFT }
+    }
+
     fn scale(&self) -> f32 {
         SCALES.get(self.scale).copied().unwrap_or(1.0)
     }
@@ -319,6 +334,11 @@ pub(crate) fn dock(window: Rect, top: bool) -> (egui::Pos2, egui::Align2) {
     } else {
         (window.center_bottom() - vec2(0.0, 8.0), egui::Align2::CENTER_BOTTOM)
     }
+}
+
+/// Whether a window has the height for a number pad above the floating bar.
+fn tall(window: Rect) -> bool {
+    window.height() > window.width()
 }
 
 /// Put the running tool down, keeping what it drew; with none running, clear the selection.
@@ -830,7 +850,7 @@ fn look(app: &mut SolveApp, ui: &mut egui::Ui) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().interact_size.y = TOUCH;
         let state = &mut app.mobile;
-        let mut setting = |ui: &mut egui::Ui, key: &str, label: String| {
+        let setting = |ui: &mut egui::Ui, key: &str, label: String| {
             let response = ui_kit::button(ui, label, ui_kit::Button::Normal);
             crate::scenario::publish_target(&format!("mobile:action:{key}"), response.rect);
             response.clicked()
@@ -898,8 +918,8 @@ fn find_icon(name: &str) -> &str {
 
 /// Select, undo, redo, command search and the recent tools: what stays on screen.
 fn essentials(app: &mut SolveApp, ctx: &egui::Context, window: Rect) {
-    // A pad docked at the bottom takes this room.
-    if app.home.open || app.mobile.pad_top == Some(false) {
+    // On a short window a pad docked at the bottom takes this room.
+    if app.home.open || (!tall(window) && app.mobile.pad_at.is_none() && app.mobile.pad_top == Some(false)) {
         return;
     }
     let t = Tokens::get();
@@ -910,7 +930,7 @@ fn essentials(app: &mut SolveApp, ctx: &egui::Context, window: Rect) {
     let side = (TOUCH * app.mobile.scale()).min(fits);
     let opacity = app.mobile.opacity();
     let size = strip_size(count, side);
-    let lift = if app.mobile.pinned(Bar::Bottom) { PINNED_BOTTOM + t.space_4 } else { ESSENTIALS_LIFT };
+    let lift = app.mobile.lift();
     let rect = Rect::from_min_size(pos2(window.left() + t.space_12, window.bottom() - lift - size.y), size);
     let recent: Vec<&'static CommandSpec> = app
         .mobile
