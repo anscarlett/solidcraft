@@ -1666,6 +1666,7 @@ pub fn tool_for(id: &str) -> Option<Tool> {
         classic: false,
         arc_modes: false,
         rotatable: crate::sketch_dims::last_rectangle_rotatable(),
+        angle_box: false,
         spline_degree: 3,
         preselected: false,
         finished: false,

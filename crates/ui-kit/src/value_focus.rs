@@ -233,6 +233,23 @@ pub fn note_value_focus(ctx: &egui::Context, response: &egui::Response) {
     }
 }
 
+fn value_text_id() -> egui::Id {
+    egui::Id::unique("sc_value_focus_text")
+}
+
+/// Note what the focused value field reads, for a number pad that changes its unit.
+pub fn note_value_text(ctx: &egui::Context, response: &egui::Response, text: &str) {
+    if ctx.memory(|memory| memory.has_focus(response.id)) {
+        ctx.data_mut(|data| data.insert_temp(value_text_id(), (response.id, text.to_owned())));
+    }
+}
+
+/// What the focused value field reads, where its widget said.
+pub fn focused_value_text(ctx: &egui::Context) -> Option<String> {
+    let focused = focused_value_field(ctx)?;
+    ctx.data(|data| data.get_temp::<(egui::Id, String)>(value_text_id())).filter(|(id, _)| *id == focused).map(|(_, text)| text)
+}
+
 /// The field that holds the keyboard, if it is a value field.
 pub fn focused_value_field(ctx: &egui::Context) -> Option<egui::Id> {
     // The last value field to hold the keyboard: ids are per field, so it still holding it means

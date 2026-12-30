@@ -36,6 +36,15 @@ const KEYS: [[(&str, PadKey); 4]; 5] = [
 
 /// The pad across the available width; the key pressed this frame, and where the pad is.
 pub fn number_pad(ui: &mut Ui) -> (Option<PadKey>, Rect) {
+    pad(ui, true)
+}
+
+/// The same pad for a host whose unit is a button: brackets and `=` where the unit keys were.
+pub fn number_pad_without_units(ui: &mut Ui) -> (Option<PadKey>, Rect) {
+    pad(ui, false)
+}
+
+fn pad(ui: &mut Ui, units: bool) -> (Option<PadKey>, Rect) {
     let gap = Tokens::get().space_4;
     let rows = KEYS.len() + 2;
     let rect = ui.allocate_space(vec2(ui.available_width(), rows as f32 * KEY_HEIGHT + (rows - 1) as f32 * gap)).1;
@@ -51,7 +60,9 @@ pub fn number_pad(ui: &mut Ui) -> (Option<PadKey>, Rect) {
             pressed = Some(key);
         }
     };
+    let plain = [("+", PadKey::Insert("+")), ("(", PadKey::Insert("(")), (")", PadKey::Insert(")")), ("=", PadKey::Insert("="))];
     for (row, keys) in KEYS.iter().enumerate() {
+        let keys = if !units && row + 1 == KEYS.len() { &plain } else { keys };
         for (col, (label, k)) in keys.iter().enumerate() {
             key(ui, label, at(row, col, 1), label, *k, false);
         }

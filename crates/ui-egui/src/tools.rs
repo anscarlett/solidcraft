@@ -145,6 +145,8 @@ pub struct Tool {
     /// held parallel and perpendicular with only the bottom one horizontal. Set with the tool's own
     /// Fixed/Can turn switch; a rectangle tool starts at the choice last made.
     pub rotatable: bool,
+    /// A rectangle that can turn has a box for its angle (the phone interface).
+    pub angle_box: bool,
     /// The degree Control Point Spline draws at (#12323): the Degree row of the sketch palette's
     /// Feature Options, 3 (a cubic) unless changed there.
     pub spline_degree: u8,
@@ -228,6 +230,7 @@ impl Tool {
             classic: false,
             arc_modes: false,
             rotatable: crate::sketch_dims::last_rectangle_rotatable(),
+            angle_box: false,
             spline_degree: 3,
             dimension_orientation: Default::default(),
             radial: None,

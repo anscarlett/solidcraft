@@ -42,6 +42,17 @@ pub(crate) fn allow(ctx: &egui::Context, id: egui::Id) {
     ctx.data_mut(|data| data.get_temp_mut_or_default::<State>(state_id()).tapped = Some(id));
 }
 
+fn hide_id() -> egui::Id {
+    egui::Id::unique("sc_touch_keyboard_hide")
+}
+
+/// The pad's Hide key was tapped: it stays away until the field is tapped again.
+pub(crate) fn hide(ctx: &egui::Context) {
+    if let Some(field) = ctx.memory(|memory| memory.focused()) {
+        ctx.data_mut(|data| data.insert_temp(hide_id(), field));
+    }
+}
+
 /// The field a pad's Next key left: the one it lands on has the pad too, without a tap.
 fn next_id() -> egui::Id {
     egui::Id::unique("sc_touch_keyboard_next")
@@ -78,8 +89,11 @@ pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
         let tap = ctx.input(|i| (i.pointer.any_pressed() || i.pointer.any_released()).then(|| i.pointer.interact_pos()).flatten());
         if tap.zip(field).is_some_and(|(p, r)| r.contains(p)) {
             s.tapped = Some(id);
+            ctx.data_mut(|data| data.remove::<egui::Id>(hide_id()));
         }
-        let wants_pad = s.tapped == Some(id) && s.keyboard != Some(id) && crate::ui_kit::focused_value_field(ctx) == Some(id);
+        // A phone's pad opens by itself on a value field.
+        let asked = s.tapped == Some(id) || (app.mobile.on && ctx.data(|data| data.get_temp::<egui::Id>(hide_id())) != Some(id));
+        let wants_pad = asked && s.keyboard != Some(id) && crate::ui_kit::focused_value_field(ctx) == Some(id);
         if let Some(field) = field.filter(|_| wants_pad) {
             let (key, rect) = show_pad(app, ctx, field);
             pad = Some((rect, field));
@@ -88,7 +102,7 @@ pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
             }
             app.synthetic.extend(key.map(pad_events).unwrap_or_default());
         }
-        if s.tapped != Some(id) || pad.is_some() {
+        if (s.tapped != Some(id) && !app.mobile.on) || pad.is_some() || (app.mobile.on && s.keyboard != Some(id)) {
             ctx.output_mut(|o| o.ime = None);
         }
     }
@@ -111,7 +125,7 @@ pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
         }
         _ => {}
     }
-    if let (Some((rect, field)), Some(id)) = (pad, focused)
+    if let (Some((rect, field)), Some(id)) = (pad.filter(|_| !(app.mobile.on && app.tool.is_some())), focused)
         && let Some(p) = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten())
         && !rect.contains(p)
         && !field.contains(p)
@@ -132,7 +146,9 @@ fn show_pad(app: &mut SolveApp, ctx: &egui::Context, field: Rect) -> (Option<Pad
     let below = field.bottom() + gap;
     let y = if below + size.y <= screen.bottom() { below } else { (field.top() - gap - size.y).max(screen.top()) };
     let x = field.left().min(screen.right() - size.x).max(screen.left());
-    let (at, pivot) = if app.mobile.on {
+    let (at, pivot) = if let Some(at) = app.mobile.pad_at.filter(|_| app.mobile.on) {
+        (at, egui::Align2::LEFT_TOP)
+    } else if app.mobile.on {
         // A phone's pad stays put: the boxes it types into move as their values change.
         let top = *app.mobile.pad_top.get_or_insert(field.center().y > screen.center().y);
         crate::mobile::dock(app.mobile.room(screen), top)
@@ -143,7 +159,7 @@ fn show_pad(app: &mut SolveApp, ctx: &egui::Context, field: Rect) -> (Option<Pad
         let frame = Container::popup_frame(ui.style()).fill(t.dialog_body).inner_margin(t.space_4);
         Container::show_backing(ui, frame, |ui| {
             ui.set_width(PAD_WIDTH);
-            let key = crate::ui_kit::number_pad(ui).0;
+            let key = if app.mobile.on { crate::ui_kit::number_pad_without_units(ui).0 } else { crate::ui_kit::number_pad(ui).0 };
             if app.mobile.on {
                 crate::mobile::pad_extras(app, ui);
             }
