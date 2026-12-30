@@ -94,7 +94,13 @@ pub(super) fn draw(s: &mut Session, p: &Value) -> Result<Value> {
     if on_sheet {
         super::super::sketch_store::sheet_target(s, &params, cmd)?;
     }
-    if dimensions.len() > roles.len() || dimensions.keys().any(|key| !roles.contains(&key.as_str())) {
+    // A rectangle drawn free to turn also takes the angle of its bottom side.
+    let angled = matches!(create, "sketch.rectangle.two_point" | "sketch.rectangle.center")
+        && dimensions.contains_key("angle")
+        && bool_(&params, "rotatable") == Some(true);
+    if dimensions.len() > roles.len() + usize::from(angled)
+        || dimensions.keys().any(|key| !roles.contains(&key.as_str()) && !(angled && key == "angle"))
+    {
         return Err(bad(cmd, "unsupported dimension role for this creator"));
     }
     if let Some([a, b]) = ALTERNATIVES.iter().find(|pair| pair.iter().all(|role| dimensions.contains_key(*role))) {
@@ -167,12 +173,30 @@ pub(super) fn draw(s: &mut Session, p: &Value) -> Result<Value> {
     let curve = |index: usize| -> Result<Value> {
         curves.get(index).filter(|v| v.is_string()).cloned().ok_or_else(|| bad(cmd, "creator did not return the expected curve"))
     };
+    // The bottom side is held horizontal so that deleting that constraint turns the rectangle:
+    // a typed angle does.
+    if angled {
+        let id = super::super::sketch_store::target(&scratch, &params, cmd)?;
+        let made: Vec<&str> = out.get("constraints").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+        let held: Vec<String> = super::super::sketch_store::read(&scratch.doc, id)?
+            .constraints
+            .iter()
+            .filter(|c| matches!(c.kind, solidcraft_sketch::ConstraintKind::Horizontal { .. }) && made.contains(&c.id.as_str()))
+            .map(|c| c.id.clone())
+            .collect();
+        let mut delete = json!({"entities": held});
+        if let Some(sketch) = params.get("sketch") {
+            delete["sketch"] = sketch.clone();
+        }
+        scratch.execute("sketch.delete", &delete)?;
+    }
     let mut added = serde_json::Map::new();
     let mut defined: Vec<String> = Vec::new();
     for (role, value) in wanted(roles, dimensions, as_drawn) {
         let (entities, ty) = match (create, role) {
             ("sketch.line" | "sketch.line.midpoint", "length") => (vec![curve(0)?], "length"),
             ("sketch.line" | "sketch.line.midpoint", "angle") => (vec![curve(0)?], "angle"),
+            ("sketch.rectangle.two_point" | "sketch.rectangle.center", "angle") => (vec![curve(0)?], "angle"),
             // A rounded rectangle's sides stop at the arcs: its size is between opposite sides.
             ("sketch.rectangle.rounded", "width" | "height") => {
                 let [a, b] = if role == "width" { ["left", "right"] } else { ["bottom", "top"] };

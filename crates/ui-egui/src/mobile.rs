@@ -144,6 +144,14 @@ pub struct State {
     pinned: [bool; 4],
     /// Whether a number pad is docked at the top; unset while none shows.
     pub(crate) pad_top: Option<bool>,
+    /// Where the number pad's top left corner was dragged to; unset, it docks.
+    pub(crate) pad_at: Option<egui::Pos2>,
+    /// A sketch box a pad button asked for, and how many more frames to keep asking.
+    pub(crate) focus_box: Option<(&'static str, u8)>,
+    /// The field Next left to stop on the rectangle's angle switch.
+    switch_from: Option<Id>,
+    /// The field whose unit is known, and whether it is an angle's.
+    unit_of: Option<(Id, bool)>,
     /// Frames since a pad last showed: moving to the next field takes one or two without it.
     pub(crate) pad_gap: u8,
     /// The tool group shown in the bottom bar.
@@ -345,20 +353,115 @@ fn press(app: &mut SolveApp, key: egui::Key) {
     }
 }
 
-/// What a phone adds under a number pad: Next, to the following value box, and Constraints,
-/// which enters the value and opens the sketch's constraint tools. Returns the room they took.
+const LENGTH_UNITS: [&str; 3] = ["mm", "cm", "in"];
+const ANGLE_UNITS: [&str; 2] = ["deg", "rad"];
+
+/// `text` as a plain number and the unit written after it, if it is that and nothing more.
+fn number_and_unit(text: &str) -> Option<(&str, Option<&'static str>)> {
+    let text = text.trim();
+    let (number, unit) = match text.rsplit_once(' ') {
+        Some((number, unit)) => (number.trim(), Some(LENGTH_UNITS.into_iter().chain(ANGLE_UNITS).find(|known| *known == unit)?)),
+        None => (text, None),
+    };
+    number.parse::<f64>().is_ok_and(f64::is_finite).then_some((number, unit))
+}
+
+/// Retype the focused field as `number` and `unit`, leaving the number selected, so that typing
+/// replaces it and keeps the unit.
+fn retype(app: &mut SolveApp, number: &str, unit: Option<&str>) {
+    let key = |key, modifiers| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+    let text = unit.map_or_else(|| number.to_owned(), |unit| format!("{number} {unit}"));
+    app.synthetic.push(key(egui::Key::A, egui::Modifiers::COMMAND));
+    app.synthetic.push(egui::Event::Text(text));
+    app.synthetic.push(key(egui::Key::Home, egui::Modifiers::NONE));
+    app.synthetic.extend(number.chars().map(|_| key(egui::Key::ArrowRight, egui::Modifiers::SHIFT)));
+}
+
+/// The unit button: what the focused value is in, stepped through by tapping. A sketch box says
+/// what kind it is; a dialog's field is known by the unit it opened with, which moves off its
+/// text onto the button.
+fn unit_button(app: &mut SolveApp, ui: &mut egui::Ui) {
+    let (Some(id), Some(text)) = (crate::ui_kit::focused_value_field(ui.ctx()), crate::ui_kit::focused_value_text(ui.ctx())) else { return };
+    let boxed = app.tool.as_ref().and_then(|t| t.dims.iter().enumerate().find(|(i, _)| crate::sketch_dims::box_id(*i) == id).map(|(_, b)| b.kind));
+    let design = crate::length_input::unit(&app.session.doc).to_owned();
+    let parsed = number_and_unit(&text);
+    let angle = match boxed {
+        Some(solidcraft_engine::doc::expr::Kind::Angle) => true,
+        Some(solidcraft_engine::doc::expr::Kind::Length) => false,
+        Some(_) => return,
+        None => match app.mobile.unit_of {
+            Some((known, angle)) if known == id => angle,
+            _ => {
+                let Some((number, Some(unit))) = parsed else { return };
+                let angle = ANGLE_UNITS.contains(&unit);
+                app.mobile.unit_of = Some((id, angle));
+                if unit == design || unit == "deg" {
+                    retype(app, number, None);
+                }
+                angle
+            }
+        },
+    };
+    let units: &[&'static str] = if angle { &ANGLE_UNITS } else { &LENGTH_UNITS };
+    let plain = if angle { "deg" } else { design.as_str() };
+    let current = parsed.and_then(|(_, unit)| unit).unwrap_or(plain);
+    let button = ui_kit::button(ui, current, ui_kit::Button::Normal);
+    crate::scenario::publish_target("mobile:pad:unit", button.rect);
+    if button.clicked()
+        && let Some((number, _)) = parsed
+    {
+        let at = units.iter().position(|unit| *unit == current);
+        let next = units.get(at.map_or(0, |at| (at + 1) % units.len())).copied().unwrap_or(current);
+        retype(app, number, (next != plain).then_some(next));
+    }
+}
+
+/// The rectangle tool whose angle can be turned on, with its width or height box holding `focus`.
+fn angle_switch(app: &SolveApp, focus: Option<Id>) -> Option<(bool, bool)> {
+    let tool = app.tool.as_ref().filter(|t| matches!(t.cmd, "sketch.rectangle.two_point" | "sketch.rectangle.center"))?;
+    let (_, held) = tool.dims.iter().enumerate().find(|(i, _)| Some(crate::sketch_dims::box_id(*i)) == focus)?;
+    Some((tool.rotatable, held.label == "Height"))
+}
+
+/// What a phone adds under a number pad: a handle to move it, the unit, Next (through the value
+/// boxes and a rectangle's angle switch), Constraints, which enters the value and opens the
+/// sketch's constraint tools, and Hide. Returns the room they took.
 pub(crate) fn pad_extras(app: &mut SolveApp, ui: &mut egui::Ui) -> Rect {
     let sketching = app.session.active_sketch.is_some();
-    let row = ui.horizontal(|ui| {
+    let text = solidcraft_ui_text::tr_label;
+    let focus = ui.ctx().memory(|memory| memory.focused());
+    let row = ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().interact_size.y = TOUCH;
-        let next = ui_kit::button(ui, solidcraft_ui_text::tr_label("Next"), ui_kit::Button::Normal);
+        move_handle(app, ui);
+        unit_button(app, ui);
+        let switch = angle_switch(app, focus);
+        // Next stops here once, after Height, before moving on.
+        let on_switch = switch.is_some() && focus.is_some() && app.mobile.switch_from == focus;
+        let next = ui_kit::button(ui, text("Next"), ui_kit::Button::Normal);
         crate::scenario::publish_target("mobile:pad:next", next.rect);
         if next.clicked() {
-            crate::touch_keyboard::keep_for_next(ui.ctx());
-            press(app, egui::Key::Tab);
+            if switch.is_some_and(|(_, last)| last) && !on_switch {
+                app.mobile.switch_from = focus;
+            } else {
+                app.mobile.switch_from = None;
+                crate::touch_keyboard::keep_for_next(ui.ctx());
+                press(app, egui::Key::Tab);
+            }
+        }
+        if let Some((turns, _)) = switch {
+            let style = if on_switch { ui_kit::Button::Primary } else { ui_kit::Button::Normal };
+            let toggle = ui_kit::button(ui, text(if turns { "Angle: on" } else { "Angle: off" }), style);
+            crate::scenario::publish_target("mobile:pad:angle", toggle.rect);
+            if toggle.clicked()
+                && let Some(tool) = app.tool.as_mut()
+            {
+                crate::sketch_dims::set_rotatable(tool, !turns);
+                app.mobile.switch_from = None;
+                app.mobile.focus_box = Some((if turns { "Width" } else { "Angle" }, 3));
+            }
         }
         if sketching {
-            let constrain = ui_kit::button(ui, solidcraft_ui_text::tr_label("Constraints"), ui_kit::Button::Normal);
+            let constrain = ui_kit::button(ui, text("Constraints"), ui_kit::Button::Normal);
             crate::scenario::publish_target("mobile:pad:constraints", constrain.rect);
             if constrain.clicked() {
                 press(app, egui::Key::Enter);
@@ -367,8 +470,33 @@ pub(crate) fn pad_extras(app: &mut SolveApp, ui: &mut egui::Ui) -> Rect {
                 app.mobile.open = Some(Bar::Bottom);
             }
         }
+        let hide = ui_kit::button(ui, text("Hide"), ui_kit::Button::Ghost);
+        crate::scenario::publish_target("mobile:pad:hide", hide.rect);
+        if hide.clicked() {
+            crate::touch_keyboard::hide(ui.ctx());
+        }
     });
     row.response.rect
+}
+
+/// Drag to move the pad. The value being typed keeps the keyboard.
+fn move_handle(app: &mut SolveApp, ui: &mut egui::Ui) {
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(TOUCH), Sense::drag());
+    for y in [-6.0, 0.0, 6.0] {
+        for x in [-4.0, 4.0] {
+            ui.painter().circle_filled(rect.center() + vec2(x, y), 2.0, ui.visuals().weak_text_color());
+        }
+    }
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, solidcraft_ui_text::tr_label("Move")));
+    crate::scenario::publish_target("mobile:pad:move", rect);
+    if response.dragged()
+        && let Some(area) = ui.ctx().memory(|memory| memory.area_rect(ui.layer_id().id))
+    {
+        let window = ui.ctx().content_rect();
+        let room = (window.max - area.size()).max(window.min);
+        app.mobile.pad_at = Some((app.mobile.pad_at.unwrap_or(area.min) + response.drag_delta()).clamp(window.min, room));
+        ui.ctx().request_repaint();
+    }
 }
 
 /// The model over the whole window, without the desktop's panels, ribbon or status bar.

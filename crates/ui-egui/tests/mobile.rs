@@ -335,3 +335,57 @@ fn a_pinned_bar_stays_open_beside_the_model() {
     again.app.mobile.load(&saved);
     assert!(again.app.mobile.pinned(Bar::Bottom));
 }
+
+#[test]
+fn next_reaches_a_rectangle_s_angle_and_the_pad_moves() {
+    let mut h = phone();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.frames(30);
+    h.app.start("sketch.rectangle.two_point");
+    h.frames(5);
+    let corner = pos2(120.0, 420.0);
+    h.frame_with(finger(egui::TouchPhase::Start, corner));
+    h.frame_with(finger(egui::TouchPhase::End, corner));
+    h.frames(10);
+    let pad = |label: &str| {
+        let suffix = format!(":{label}");
+        solidcraft_ui_registry::handles("dialog:button:").into_iter().find(|(key, _)| key.ends_with(&suffix)).map(|(_, at)| at)
+    };
+    assert!(pad("8").is_some(), "the pad opens by itself");
+    let extra = |name: &str| handle_at(&format!("mobile:pad:{name}")).unwrap_or_else(|| panic!("the pad's {name}"));
+    let press = |h: &mut Harness, label: &str| {
+        let at = pad(label).unwrap_or_else(|| panic!("the pad's {label} key"));
+        tap(h, at);
+    };
+    let typed = |h: &Harness| -> Vec<String> { h.app.tool.as_ref().map(|t| t.dims.iter().map(|b| b.value.clone()).collect()).unwrap_or_default() };
+    // Moving it keeps the value being typed.
+    let before = pad("8").expect("pad");
+    press(&mut h, "4");
+    let from = extra("move");
+    drag(&mut h, from, vec2(0.0, -40.0));
+    assert!(pad("8").is_some_and(|at| at.y < before.y - 20.0), "the pad stayed");
+    press(&mut h, "0");
+    assert_eq!(typed(&h).first().map(String::as_str), Some("40"));
+    tap(&mut h, extra("next"));
+    press(&mut h, "2");
+    press(&mut h, "0");
+    // The switch, then the angle it turns on.
+    tap(&mut h, extra("next"));
+    tap(&mut h, extra("angle"));
+    h.frames(8);
+    assert_eq!(typed(&h).len(), 3, "{:?}", typed(&h));
+    press(&mut h, "3");
+    press(&mut h, "0");
+    assert_eq!(typed(&h), ["40", "20", "30"]);
+    press(&mut h, "Enter");
+    h.frames(10);
+    let id = h.app.session.active_sketch.expect("sketch");
+    let sketch = &h.app.session.doc.sketch(id).expect("sketch");
+    let bottom = sketch.curves.first().expect("lines");
+    let (a, b) = match bottom.kind {
+        solidcraft_engine::sketch::CurveKind::Line { a, b } => (sketch.points[a].pos, sketch.points[b].pos),
+        _ => panic!("not a line"),
+    };
+    let turned = (b - a).angle().to_degrees();
+    assert!((turned - 30.0).abs() < 0.01, "{turned}");
+}

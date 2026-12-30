@@ -1475,6 +1475,7 @@ fn editor_with(
     if completion {
         super::note_numeric_edit(ui, &response, Some(value), response.changed(), completed);
         super::note_value_focus(ui.ctx(), &response);
+        super::note_value_text(ui.ctx(), &response, value);
     }
     (!completed && response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)), response.changed(), response)
 }
@@ -3102,6 +3103,7 @@ pub fn canvas_value_field(ui: &mut Ui, id: egui::Id, value: &mut String, keep_ta
     super::text_menu::menu(ui, &mut response, value, super::text_menu::Field::LINE);
     t.input_bevel(ui, &response);
     super::note_value_focus(ui.ctx(), &response);
+    super::note_value_text(ui.ctx(), &response, value);
     let pass = ui.ctx().cumulative_pass_nr();
     let field = (response.id, value.chars().count());
     ui.ctx().data_mut(|data| {
@@ -3151,6 +3153,7 @@ pub fn placement_field(ui: &mut Ui, id: egui::Id, value: &mut String, hint: &str
     ui.spacing_mut().interact_size.y = interact;
     super::text_menu::menu(ui, &mut response, value, super::text_menu::Field::LINE);
     super::note_value_focus(ui.ctx(), &response);
+    super::note_value_text(ui.ctx(), &response, value);
     publish(ui, &response, egui::Role::TextInput);
     response.widget_info(|| {
         let mut info = egui::WidgetInfo::labeled(egui::Role::TextInput, ui.is_enabled(), solidcraft_ui_text::tr_label(hint));
