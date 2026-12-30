@@ -894,6 +894,11 @@ pub fn rounded_radius_value(app: &SolveApp, t: &Tool, a: Vec2, b: Vec2) -> Value
     }
 }
 
+/// The angle typed for a rectangle that can turn, which its preview shows at once.
+pub(crate) fn rectangle_angle(app: &SolveApp, t: &Tool) -> Option<f64> {
+    has_angle_box(t).then(|| locked(app, t, "Angle")).flatten()
+}
+
 /// A locked box value by label (for the polygon side count).
 pub fn locked_value(app: &SolveApp, t: &Tool, label: &str) -> Option<f64> {
     locked(app, t, label)

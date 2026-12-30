@@ -23,6 +23,8 @@ const ESSENTIALS_LIFT: f32 = 56.0;
 /// side one this wide.
 const PINNED_BOTTOM: f32 = 180.0;
 const TOP_BAR: f32 = 3.0 * TOUCH + 24.0;
+/// The smallest a bar can be dragged to.
+const MIN_EXTENT: f32 = 2.0 * TOUCH + 24.0;
 const PINNED_SIDE: f32 = 200.0;
 /// How many tools the recent drawer holds.
 const RECENT: usize = 5;
@@ -32,8 +34,8 @@ const DECIDE: f32 = 8.0;
 const TAB: f32 = 80.0;
 /// A tab's diameter at the normal size.
 const KNOB: f32 = 44.0;
-/// The sizes the tabs and bars can be, and how solid: each setting steps through its list.
-const SCALES: [f32; 4] = [1.0, 1.25, 1.5, 0.8];
+/// The sizes the interface can be, in percent, and how solid the bars can be.
+const SCALES: [u16; 10] = [25, 35, 50, 60, 70, 85, 100, 115, 130, 150];
 const OPACITIES: [f32; 4] = [1.0, 0.75, 0.55, 0.35];
 /// How far above the finger the crosshair aims, so the finger doesn't cover it.
 const AIM_ABOVE: f32 = 80.0;
@@ -82,11 +84,11 @@ impl Bar {
         (length, middle, low, high.max(low))
     }
 
-    /// The round tab, against its edge.
+    /// The tab, flush with its edge.
     fn tab(self, window: Rect, offset: f32, diameter: f32) -> Rect {
         let (length, middle, low, high) = self.track(window);
         let at = (middle + offset * length).clamp(low, high);
-        let in_by = diameter / 2.0 + 2.0;
+        let in_by = diameter / 2.0;
         let centre = match self {
             Bar::Bottom => pos2(at, window.bottom() - in_by),
             Bar::Top => pos2(at, window.top() + in_by),
@@ -135,9 +137,13 @@ pub struct State {
     tabs: [f32; 4],
     /// The tab being slid, and the offset it started from.
     grip: Option<(Bar, f32)>,
-    /// Which of `SCALES` and `OPACITIES` the tabs and bars are.
-    scale: usize,
+    /// The interface's size in percent, unset for 100, and which of `OPACITIES` the bars are.
+    percent: Option<u16>,
     opacity: usize,
+    /// How far each bar reaches into the window, in the order of `Bar::ALL`, where resized.
+    sizes: [Option<f32>; 4],
+    /// Where the floating bar's top left corner was dragged to; unset, it sits above the bottom tab.
+    strip_at: Option<egui::Pos2>,
     /// Tabs stay where they are.
     pub locked: bool,
     /// The bars kept open, in the order of `Bar::ALL`.
@@ -198,35 +204,73 @@ impl State {
         }
     }
 
-    /// `window` less the pinned bars along its top and bottom: where a number pad docks.
+    /// How far `bar` reaches into `window`: its height, or a side bar's width.
+    fn extent(&self, bar: Bar, window: Rect) -> f32 {
+        let pinned = self.pinned(bar);
+        let across = match bar {
+            Bar::Bottom | Bar::Top => window.height(),
+            Bar::Left | Bar::Right => window.width(),
+        };
+        let usual = match bar {
+            Bar::Bottom if pinned => PINNED_BOTTOM,
+            Bar::Bottom => (across * 0.5).min(300.0),
+            Bar::Top => TOP_BAR,
+            Bar::Left | Bar::Right if pinned => (across * 0.45).min(PINNED_SIDE),
+            Bar::Left | Bar::Right => (across * 0.85).min(340.0),
+        };
+        let asked = Bar::ALL.into_iter().zip(self.sizes).find_map(|(at, size)| (at == bar).then_some(size).flatten());
+        asked.map_or(usual, |size| size.clamp(MIN_EXTENT, (across * 0.9).max(MIN_EXTENT)))
+    }
+
+    fn resize(&mut self, bar: Bar, size: f32) {
+        for (at, saved) in Bar::ALL.into_iter().zip(self.sizes.iter_mut()) {
+            if at == bar {
+                *saved = Some(size);
+            }
+        }
+    }
+
+    /// `window` less the pinned bars along its top and bottom.
     pub(crate) fn room(&self, window: Rect) -> Rect {
         let mut room = window;
         if self.pinned(Bar::Top) {
-            room.min.y += TOP_BAR;
+            room.min.y += self.extent(Bar::Top, window);
         }
         if self.pinned(Bar::Bottom) {
-            room.max.y -= PINNED_BOTTOM;
+            room.max.y -= self.extent(Bar::Bottom, window);
         }
         room
     }
 
-    /// Where a number pad docks: [`Self::room`], and on a tall window above the floating bar, so
-    /// that Select and Finish Sketch stay in reach.
+    /// Where a number pad docks: [`Self::room`], and on a tall window clear of the floating bar,
+    /// so that Select and Finish Sketch stay in reach.
     pub(crate) fn pad_room(&self, window: Rect) -> Rect {
         let mut room = self.room(window);
         if tall(window) {
-            room.max.y = window.max.y - self.lift() - TOUCH * self.scale() - 16.0;
+            let height = TOUCH + 2.0 * Tokens::get().space_4;
+            match self.strip_at {
+                None => room.max.y = window.max.y - self.lift(window) - height - 8.0,
+                Some(at) if at.y > window.center().y => room.max.y = room.max.y.min(at.y - 8.0),
+                Some(at) => room.min.y = room.min.y.max(at.y + height + 8.0),
+            }
         }
         room
     }
 
-    /// How far the floating bar sits above the window's bottom.
-    fn lift(&self) -> f32 {
-        if self.pinned(Bar::Bottom) { PINNED_BOTTOM + Tokens::get().space_4 } else { ESSENTIALS_LIFT }
+    /// How far the floating bar sits above the window's bottom until it is moved.
+    fn lift(&self, window: Rect) -> f32 {
+        if self.pinned(Bar::Bottom) { self.extent(Bar::Bottom, window) + Tokens::get().space_4 } else { ESSENTIALS_LIFT }
     }
 
-    fn scale(&self) -> f32 {
-        SCALES.get(self.scale).copied().unwrap_or(1.0)
+    fn percent(&self) -> u16 {
+        self.percent.unwrap_or(100)
+    }
+
+    /// The next size up or down from the one set.
+    fn step_size(&mut self, up: bool) {
+        let now = self.percent();
+        let next = if up { SCALES.into_iter().find(|s| *s > now) } else { SCALES.into_iter().rev().find(|s| *s < now) };
+        self.percent = Some(next.unwrap_or(now));
     }
 
     fn opacity(&self) -> f32 {
@@ -255,7 +299,17 @@ impl State {
         let hold = if self.hold_box { "box" } else { "aim" };
         let lock = u8::from(self.locked);
         let pins: String = self.pinned.iter().map(|pinned| if *pinned { '1' } else { '0' }).collect();
-        format!("{tabs}\n{}\n{}\n{hold}\n{} {} {lock} {pins}", model.join(" "), sketch.join(" "), self.scale, self.opacity)
+        let sizes = self.sizes.map(|size| size.map_or_else(|| "-".to_owned(), |size| size.to_string())).join(" ");
+        let place = |at: Option<egui::Pos2>| at.map_or_else(|| "-".to_owned(), |at| format!("{} {}", at.x, at.y));
+        format!(
+            "{tabs}\n{}\n{}\n{hold}\n{} {} {lock} {pins}\n{sizes}\n{}\n{}",
+            model.join(" "),
+            sketch.join(" "),
+            self.percent(),
+            self.opacity,
+            place(self.strip_at),
+            place(self.pad_at)
+        )
     }
 
     /// Restore what [`State::saved_text`] had. Anything unreadable is left out.
@@ -281,8 +335,25 @@ impl State {
             }
         }
         let mut look = look_line.split_whitespace().take(3).map_while(|word| word.parse::<usize>().ok());
-        if let (Some(scale), Some(opacity), Some(lock)) = (look.next(), look.next(), look.next()) {
-            (self.scale, self.opacity, self.locked) = (scale % SCALES.len(), opacity % OPACITIES.len(), lock == 1);
+        if let (Some(percent), Some(opacity), Some(lock)) = (look.next(), look.next(), look.next()) {
+            self.percent = SCALES.into_iter().find(|s| usize::from(*s) == percent);
+            (self.opacity, self.locked) = (opacity % OPACITIES.len(), lock == 1);
+        }
+        if let Some(sizes) = lines.next() {
+            for (size, saved) in self.sizes.iter_mut().zip(sizes.split_whitespace()) {
+                *size = saved.parse::<f32>().ok().filter(|size| size.is_finite());
+            }
+        }
+        let place = |line: &str| {
+            let (x, y) = line.split_once(' ')?;
+            let at = pos2(x.parse().ok()?, y.parse().ok()?);
+            at.is_finite().then_some(at)
+        };
+        if let Some(line) = lines.next() {
+            self.strip_at = place(line);
+        }
+        if let Some(line) = lines.next() {
+            self.pad_at = place(line);
         }
     }
 }
@@ -339,6 +410,16 @@ pub(crate) fn dock(window: Rect, top: bool) -> (egui::Pos2, egui::Align2) {
 /// Whether a window has the height for a number pad above the floating bar.
 fn tall(window: Rect) -> bool {
     window.height() > window.width()
+}
+
+/// The dots that say "drag here".
+fn grip_dots(ui: &egui::Ui, centre: egui::Pos2, across: bool) {
+    for long in [-10.0, 0.0, 10.0] {
+        for short in [-3.0, 3.0] {
+            let at = if across { vec2(long, short) } else { vec2(short, long) };
+            ui.painter().circle_filled(centre + at, 2.0, ui.visuals().weak_text_color());
+        }
+    }
 }
 
 /// Put the running tool down, keeping what it drew; with none running, clear the selection.
@@ -502,11 +583,7 @@ pub(crate) fn pad_extras(app: &mut SolveApp, ui: &mut egui::Ui) -> Rect {
 /// Drag to move the pad. The value being typed keeps the keyboard.
 fn move_handle(app: &mut SolveApp, ui: &mut egui::Ui) {
     let (rect, response) = ui.allocate_exact_size(Vec2::splat(TOUCH), Sense::drag());
-    for y in [-6.0, 0.0, 6.0] {
-        for x in [-4.0, 4.0] {
-            ui.painter().circle_filled(rect.center() + vec2(x, y), 2.0, ui.visuals().weak_text_color());
-        }
-    }
+    grip_dots(ui, rect.center(), false);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, solidcraft_ui_text::tr_label("Move")));
     crate::scenario::publish_target("mobile:pad:move", rect);
     if response.dragged()
@@ -596,7 +673,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
 fn tab(app: &mut SolveApp, ctx: &egui::Context, window: Rect, index: usize, bar: Bar) -> bool {
     let t = Tokens::get();
     let offset = app.mobile.tabs.get(index).copied().unwrap_or_default();
-    let rect = bar.tab(window, offset, KNOB * app.mobile.scale());
+    let rect = bar.tab(window, offset, KNOB);
     let mut open = false;
     Container::new(ctx, Surface::Navigation)
         .area(Id::unique(("sc_mobile_tab", bar.name())))
@@ -607,9 +684,17 @@ fn tab(app: &mut SolveApp, ctx: &egui::Context, window: Rect, index: usize, bar:
             ui.set_opacity(app.mobile.opacity());
             let (touch, response) = ui.allocate_exact_size(rect.size(), Sense::click_and_drag());
             crate::scenario::publish_target(&format!("mobile:tab:{}", bar.name()), touch);
-            let radius = touch.width() / 2.0;
+            // Square against the edge, a half circle on the side that faces in.
+            let round = (touch.width() / 2.0) as u8;
+            let mut corners = egui::CornerRadius::ZERO;
+            match bar {
+                Bar::Bottom => (corners.nw, corners.ne) = (round, round),
+                Bar::Top => (corners.sw, corners.se) = (round, round),
+                Bar::Left => (corners.ne, corners.se) = (round, round),
+                Bar::Right => (corners.nw, corners.sw) = (round, round),
+            }
             let edge = egui::Stroke::new(1.0, ui.visuals().weak_text_color());
-            ui.painter().circle(touch.center(), radius - 1.0, t.overlay, edge);
+            ui.painter().rect(touch, corners, t.overlay, edge, egui::StrokeKind::Inside);
             bar.glyph(ui.painter(), touch.center(), touch.width(), ui.visuals().text_color());
 
             open = response.clicked();
@@ -641,16 +726,15 @@ fn tab(app: &mut SolveApp, ctx: &egui::Context, window: Rect, index: usize, bar:
 fn open_bar(app: &mut SolveApp, ctx: &egui::Context, window: Rect, bar: Bar) {
     let t = Tokens::get();
     let pinned = app.mobile.pinned(bar);
-    let side = if pinned { (window.width() * 0.45).min(PINNED_SIDE) } else { (window.width() * 0.85).min(340.0) };
+    let extent = app.mobile.extent(bar, window);
     let opacity = app.mobile.opacity();
-    let bottom = if pinned { PINNED_BOTTOM } else { (window.height() * 0.5).min(300.0) };
     // A side bar stops short of the pinned bars above and below it.
     let room = app.mobile.room(window);
     let rect = match bar {
-        Bar::Bottom => Rect::from_min_max(pos2(window.left(), window.bottom() - bottom), window.max),
-        Bar::Left => Rect::from_min_size(room.min, vec2(side, room.height())),
-        Bar::Right => Rect::from_min_max(pos2(room.right() - side, room.top()), room.max),
-        Bar::Top => Rect::from_min_size(window.min, vec2(window.width(), TOP_BAR)),
+        Bar::Bottom => Rect::from_min_max(pos2(window.left(), window.bottom() - extent), window.max),
+        Bar::Left => Rect::from_min_size(room.min, vec2(extent, room.height())),
+        Bar::Right => Rect::from_min_max(pos2(room.right() - extent, room.top()), room.max),
+        Bar::Top => Rect::from_min_size(window.min, vec2(window.width(), extent)),
     };
     let container = Container::new(ctx, Surface::Navigation);
     let frame = container.frame(ctx, t.panel, crate::frame::Side::Right);
@@ -662,6 +746,35 @@ fn open_bar(app: &mut SolveApp, ctx: &egui::Context, window: Rect, bar: Bar) {
         crate::scenario::publish_rect(&format!("mobile:bar:{}", bar.name()), rect);
         // The pin takes a column of a bar across the window, and a row of one down a side.
         let mut inner = rect.shrink(t.space_12);
+        // The handle on the edge that faces the model, to drag the bar larger or smaller.
+        let (thick, long) = (TOUCH / 2.0, 2.0 * TOUCH);
+        let (handle, across) = match bar {
+            Bar::Bottom => (Rect::from_center_size(pos2(rect.center().x, rect.top() + thick / 2.0), vec2(long, thick)), true),
+            Bar::Top => (Rect::from_center_size(pos2(rect.center().x, rect.bottom() - thick / 2.0), vec2(long, thick)), true),
+            Bar::Left => (Rect::from_center_size(pos2(rect.right() - thick / 2.0, rect.center().y), vec2(thick, long)), false),
+            Bar::Right => (Rect::from_center_size(pos2(rect.left() + thick / 2.0, rect.center().y), vec2(thick, long)), false),
+        };
+        match bar {
+            Bar::Bottom => inner.min.y = inner.min.y.max(handle.bottom()),
+            Bar::Top => inner.max.y = inner.max.y.min(handle.top()),
+            Bar::Left => inner.max.x = inner.max.x.min(handle.left()),
+            Bar::Right => inner.min.x = inner.min.x.max(handle.right()),
+        }
+        let drag = ui.interact(handle, ui.scope_id().with("resize"), Sense::drag());
+        grip_dots(ui, handle.center(), across);
+        drag.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, solidcraft_ui_text::tr_label("Resize")));
+        crate::scenario::publish_target(&format!("mobile:resize:{}", bar.name()), handle);
+        if drag.dragged() {
+            let by = drag.drag_delta();
+            let grown = match bar {
+                Bar::Bottom => -by.y,
+                Bar::Top => by.y,
+                Bar::Left => by.x,
+                Bar::Right => -by.x,
+            };
+            app.mobile.resize(bar, extent + grown);
+            ui.ctx().request_repaint();
+        }
         let pin = Rect::from_min_size(pos2(inner.right() - TOUCH, inner.top()), Vec2::splat(TOUCH));
         match bar {
             Bar::Bottom | Bar::Top => inner.max.x -= TOUCH + t.space_4,
@@ -744,7 +857,7 @@ fn tools(app: &mut SolveApp, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             for command in &group.commands {
                 let enabled = crate::toolbar::can_start(app, &command.info(&app.session));
-                if tile(ui, app.mobile.scale(), app.tr_label(command.label), command.icon, command.id, enabled) {
+                if tile(ui, app.tr_label(command.label), command.icon, command.id, enabled) {
                     chosen = Some(command.id);
                 }
             }
@@ -774,7 +887,7 @@ fn inspect(app: &mut SolveApp, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             for command in COMMANDS.iter().filter_map(|id| solidcraft_engine::find_command(id)) {
                 let enabled = crate::toolbar::can_start(app, &command.info(&app.session));
-                if tile(ui, app.mobile.scale(), app.tr_label(command.label), command.icon, command.id, enabled) {
+                if tile(ui, app.tr_label(command.label), command.icon, command.id, enabled) {
                     chosen = Some(command.id);
                 }
             }
@@ -787,16 +900,16 @@ fn inspect(app: &mut SolveApp, ui: &mut egui::Ui) {
 }
 
 /// An icon with its name under it.
-fn tile(ui: &mut egui::Ui, scale: f32, label: &str, icon: &str, key: &str, enabled: bool) -> bool {
+fn tile(ui: &mut egui::Ui, label: &str, icon: &str, key: &str, enabled: bool) -> bool {
     let t = Tokens::get();
-    let (rect, response) = ui.allocate_exact_size(CELL * scale, if enabled { Sense::click() } else { Sense::hover() });
+    let (rect, response) = ui.allocate_exact_size(CELL, if enabled { Sense::click() } else { Sense::hover() });
     if !ui.is_rect_visible(rect) {
         return false;
     }
     if enabled && response.hovered() {
         ui.painter().rect_filled(rect, t.radius_sm, t.hover);
     }
-    let art = Rect::from_center_size(pos2(rect.center().x, rect.top() + 20.0 * scale), Vec2::splat(30.0 * scale));
+    let art = Rect::from_center_size(pos2(rect.center().x, rect.top() + 20.0), Vec2::splat(30.0));
     crate::icons::paint_icon(ui.painter(), art, icon, if enabled { 1.0 } else { 0.35 });
     let colour: Color32 = if enabled { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
     let font = egui::TextStyle::Small.resolve(ui.style());
@@ -846,7 +959,6 @@ fn actions(app: &mut SolveApp, ui: &mut egui::Ui) {
 /// The interface's own settings, each stepped through by tapping.
 fn look(app: &mut SolveApp, ui: &mut egui::Ui) {
     let text = solidcraft_ui_text::tr_label;
-    let percent = |value: f32| (value * 100.0).round();
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().interact_size.y = TOUCH;
         let state = &mut app.mobile;
@@ -855,10 +967,14 @@ fn look(app: &mut SolveApp, ui: &mut egui::Ui) {
             crate::scenario::publish_target(&format!("mobile:action:{key}"), response.rect);
             response.clicked()
         };
-        if setting(ui, "size", format!("{}: {}%", text("Size"), percent(state.scale()))) {
-            state.scale = (state.scale + 1) % SCALES.len();
+        if setting(ui, "size_down", "−".to_owned()) {
+            state.step_size(false);
         }
-        if setting(ui, "opacity", format!("{}: {}%", text("Opacity"), percent(state.opacity()))) {
+        ui.label(format!("{}: {}%", text("Size"), state.percent()));
+        if setting(ui, "size_up", "+".to_owned()) {
+            state.step_size(true);
+        }
+        if setting(ui, "opacity", format!("{}: {}%", text("Opacity"), (state.opacity() * 100.0).round())) {
             state.opacity = (state.opacity + 1) % OPACITIES.len();
         }
         if setting(ui, "lock", text(if state.locked { "Tabs: locked" } else { "Tabs: free" }).to_string()) {
@@ -919,19 +1035,22 @@ fn find_icon(name: &str) -> &str {
 /// Select, undo, redo, command search and the recent tools: what stays on screen.
 fn essentials(app: &mut SolveApp, ctx: &egui::Context, window: Rect) {
     // On a short window a pad docked at the bottom takes this room.
-    if app.home.open || (!tall(window) && app.mobile.pad_at.is_none() && app.mobile.pad_top == Some(false)) {
+    let docked = app.mobile.pad_at.is_none() && app.mobile.strip_at.is_none();
+    if app.home.open || (!tall(window) && docked && app.mobile.pad_top == Some(false)) {
         return;
     }
     let t = Tokens::get();
     let sketching = app.session.active_sketch.is_some();
     let count = 6 + usize::from(sketching);
     // As large as asked, and never wider than the window.
-    let fits = (window.width() - 2.0 * t.space_12 - 2.0 * t.space_4 - (count - 1) as f32 * t.space_4) / count as f32;
-    let side = (TOUCH * app.mobile.scale()).min(fits);
+    let grip = TOUCH / 2.0;
+    let fits = (window.width() - 2.0 * t.space_12 - 2.0 * t.space_4 - count as f32 * t.space_4 - grip) / count as f32;
+    let side = TOUCH.min(fits);
     let opacity = app.mobile.opacity();
-    let size = strip_size(count, side);
-    let lift = app.mobile.lift();
-    let rect = Rect::from_min_size(pos2(window.left() + t.space_12, window.bottom() - lift - size.y), size);
+    let size = strip_size(count, side) + vec2(grip + t.space_4, 0.0);
+    let usual = pos2(window.left() + t.space_12, window.bottom() - app.mobile.lift(window) - size.y);
+    let room = (window.max - size).max(window.min);
+    let rect = Rect::from_min_size(app.mobile.strip_at.unwrap_or(usual).clamp(window.min, room), size);
     let recent: Vec<&'static CommandSpec> = app
         .mobile
         .recent
@@ -941,6 +1060,14 @@ fn essentials(app: &mut SolveApp, ctx: &egui::Context, window: Rect) {
         .filter_map(|id| solidcraft_engine::find_command(id))
         .collect();
     strip(ctx, "sc_mobile_essentials", rect, opacity, |row| {
+        let (handle, drag) = row.allocate_exact_size(vec2(grip, side), Sense::drag());
+        grip_dots(row, handle.center(), false);
+        drag.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, solidcraft_ui_text::tr_label("Move")));
+        crate::scenario::publish_target("mobile:strip:move", handle);
+        if drag.dragged() {
+            app.mobile.strip_at = Some((rect.min + drag.drag_delta()).clamp(window.min, room));
+            row.ctx().request_repaint();
+        }
         if sketching
             && let Some(finish) = solidcraft_engine::find_command("sketch.finish")
             && icon(row, side, finish.icon, finish.label, finish.id, true)
@@ -977,7 +1104,7 @@ fn recent_row(app: &mut SolveApp, ctx: &egui::Context, below: Rect, recent: Vec<
     let t = Tokens::get();
     let size = strip_size(recent.len(), TOUCH);
     let opacity = app.mobile.opacity();
-    let drawer = Rect::from_min_size(pos2(below.left(), below.top() - t.space_4 - size.y), size);
+    let drawer = beside(ctx, below, size);
     strip(ctx, "sc_mobile_recent", drawer, opacity, |row| {
         for command in recent {
             let running = app.tool.as_ref().is_some_and(|tool| tool.cmd == command.id);
@@ -989,12 +1116,22 @@ fn recent_row(app: &mut SolveApp, ctx: &egui::Context, below: Rect, recent: Vec<
     });
 }
 
+/// Where a drawer of `size` opens from the floating bar at `bar`: above it, else below, and
+/// inside the window.
+fn beside(ctx: &egui::Context, bar: Rect, size: Vec2) -> Rect {
+    let window = ctx.content_rect();
+    let gap = Tokens::get().space_4;
+    let above = bar.top() - gap - size.y;
+    let top = if above >= window.top() { above } else { bar.bottom() + gap };
+    Rect::from_min_size(pos2(bar.left().min(window.right() - size.x).max(window.left()), top), size)
+}
+
 /// Esc, Delete and Enter, and Shift and Ctrl to latch.
 fn key_row(app: &mut SolveApp, ctx: &egui::Context, below: Rect) {
     let t = Tokens::get();
     let size = strip_size(5, TOUCH);
     let opacity = app.mobile.opacity();
-    let rect = Rect::from_min_size(pos2(below.left(), below.top() - t.space_4 - size.y), size);
+    let rect = beside(ctx, below, size);
     strip(ctx, "sc_mobile_keys", rect, opacity, |row| {
         if key(row, "Esc", "esc", false) {
             press(app, egui::Key::Escape);

@@ -13,6 +13,7 @@
 use cad_values::Vec3;
 use serde_json::{Map, Value, json};
 use solidcraft_doc::expr::{Kind, definition};
+use solidcraft_sketch::{CurveKind, Sketch};
 
 use crate::{
     Result, Session,
@@ -189,6 +190,19 @@ pub(super) fn draw(s: &mut Session, p: &Value) -> Result<Value> {
             delete["sketch"] = sketch.clone();
         }
         scratch.execute("sketch.delete", &delete)?;
+        let typed = dimensions.get("angle").and_then(|value| expr(&json!({"value": value}), "value"));
+        if let Some(typed) = typed {
+            let rhs = definition(&typed).map_or(typed.as_str(), |(_, rhs)| rhs);
+            let angle = scratch.doc.eval(&scratch.doc.with_design_unit(rhs, Kind::Angle), Kind::Angle)?;
+            let curves: Vec<String> = curves.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+            // A centre rectangle turns about its middle, a two-point one about its first corner.
+            let first = (create == "sketch.rectangle.two_point").then(|| params.get("p0").and_then(Value::as_array)).flatten();
+            let first = first.and_then(|p| Some((p.first()?.as_f64()?, p.get(1)?.as_f64()?)));
+            super::edit_solve(&mut scratch, &params, cmd, false, |sk, _| {
+                turn(sk, &curves, first, angle);
+                Ok(())
+            })?;
+        }
     }
     let mut added = serde_json::Map::new();
     let mut defined: Vec<String> = Vec::new();
@@ -278,6 +292,30 @@ pub(super) fn draw(s: &mut Session, p: &Value) -> Result<Value> {
     s.accept_computed(scratch)?;
     let reply = DrawDimensionedResult::new(out, added, defined, locate.then_some(located));
     serde_json::to_value(reply).map_err(|e| bad(cmd, e.to_string()))
+}
+
+/// Turn the lines `curves` by `angle` about `anchor`, else about their middle.
+fn turn(sk: &mut Sketch, curves: &[String], anchor: Option<(f64, f64)>, angle: f64) {
+    let mut ends: Vec<usize> = sk
+        .curves
+        .iter()
+        .filter(|c| curves.contains(&c.id))
+        .filter_map(|c| if let CurveKind::Line { a, b } = c.kind { Some([a, b]) } else { None })
+        .flatten()
+        .collect();
+    ends.sort_unstable();
+    ends.dedup();
+    let count = ends.len().max(1) as f64;
+    let middle = ends.iter().filter_map(|i| sk.point(*i)).fold((0.0, 0.0), |sum, p| (sum.0 + p.x / count, sum.1 + p.y / count));
+    let (x, y) = anchor.unwrap_or(middle);
+    let (sin, cos) = angle.sin_cos();
+    for i in ends {
+        if let Some(point) = sk.points.get_mut(i) {
+            let (dx, dy) = (point.pos.x - x, point.pos.y - y);
+            point.pos.x = x + dx * cos - dy * sin;
+            point.pos.y = y + dx * sin + dy * cos;
+        }
+    }
 }
 
 /// The solve of the target sketch as it is now (what `sketch.dimension` reports after an edit), or

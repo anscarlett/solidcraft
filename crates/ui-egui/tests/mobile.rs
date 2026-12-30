@@ -389,3 +389,22 @@ fn next_reaches_a_rectangle_s_angle_and_the_pad_moves() {
     let turned = (b.y - a.y).atan2(b.x - a.x).to_degrees();
     assert!((turned - 30.0).abs() < 0.01, "{turned}");
 }
+
+#[test]
+fn the_bars_resize_and_the_floating_bar_moves() {
+    let mut h = phone();
+    let before = handle_at("mobile:strip:move").expect("the floating bar's handle");
+    drag(&mut h, before, vec2(0.0, -300.0));
+    let after = handle_at("mobile:strip:move").expect("handle");
+    assert!(after.y < before.y - 250.0, "{before:?} {after:?}");
+    let at = tab("bottom");
+    tap(&mut h, at);
+    let grip = handle_at("mobile:resize:bottom").expect("the bar's handle");
+    drag(&mut h, grip, vec2(0.0, -150.0));
+    let grown = handle_at("mobile:resize:bottom").expect("handle");
+    assert!(grown.y < grip.y - 100.0, "{grip:?} {grown:?}");
+    let saved = h.app.mobile.saved_text();
+    let mut again = phone();
+    again.app.mobile.load(&saved);
+    assert_eq!(again.app.mobile.saved_text(), saved);
+}
