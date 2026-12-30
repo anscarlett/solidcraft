@@ -386,6 +386,6 @@ fn next_reaches_a_rectangle_s_angle_and_the_pad_moves() {
         solidcraft_engine::sketch::CurveKind::Line { a, b } => (sketch.points[a].pos, sketch.points[b].pos),
         _ => panic!("not a line"),
     };
-    let turned = (b - a).angle().to_degrees();
+    let turned = (b.y - a.y).atan2(b.x - a.x).to_degrees();
     assert!((turned - 30.0).abs() < 0.01, "{turned}");
 }
