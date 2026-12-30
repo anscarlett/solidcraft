@@ -262,6 +262,11 @@ impl State {
         if self.pinned(Bar::Bottom) { self.extent(Bar::Bottom, window) + Tokens::get().space_4 } else { ESSENTIALS_LIFT }
     }
 
+    /// The whole interface's scale.
+    pub(crate) fn zoom(&self) -> f32 {
+        f32::from(self.percent()) / 100.0
+    }
+
     fn percent(&self) -> u16 {
         self.percent.unwrap_or(100)
     }
@@ -1101,7 +1106,6 @@ fn essentials(app: &mut SolveApp, ctx: &egui::Context, window: Rect) {
 }
 
 fn recent_row(app: &mut SolveApp, ctx: &egui::Context, below: Rect, recent: Vec<&'static CommandSpec>) {
-    let t = Tokens::get();
     let size = strip_size(recent.len(), TOUCH);
     let opacity = app.mobile.opacity();
     let drawer = beside(ctx, below, size);
@@ -1128,7 +1132,6 @@ fn beside(ctx: &egui::Context, bar: Rect, size: Vec2) -> Rect {
 
 /// Esc, Delete and Enter, and Shift and Ctrl to latch.
 fn key_row(app: &mut SolveApp, ctx: &egui::Context, below: Rect) {
-    let t = Tokens::get();
     let size = strip_size(5, TOUCH);
     let opacity = app.mobile.opacity();
     let rect = beside(ctx, below, size);

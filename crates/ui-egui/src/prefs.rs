@@ -2492,7 +2492,16 @@ pub fn apply(app: &mut SolveApp, ctx: &egui::Context) {
         ui_kit::prefs_appearance::zoom_shortcuts(ctx, &mut app.preferences.ui_scale);
     }
     // After a drag ends, as scaling under a held slider would move it.
-    ui_kit::prefs_appearance::apply_ui_scale(ctx, app.preferences.ui_scale);
+    if app.mobile.on {
+        // A phone's interface has its own size, which goes further down than the desktop's. As
+        // there, not while a finger is down.
+        let zoom = app.mobile.zoom();
+        if !ctx.input(|i| i.pointer.any_down()) && (ctx.zoom_factor() - zoom).abs() > 1e-3 {
+            ctx.set_zoom_factor(zoom);
+        }
+    } else {
+        ui_kit::prefs_appearance::apply_ui_scale(ctx, app.preferences.ui_scale);
+    }
 }
 
 /// The user's analysis policy applies immediately to every open design, without document edits.
