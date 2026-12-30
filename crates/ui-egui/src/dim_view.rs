@@ -2680,7 +2680,7 @@ fn number_pad(app: &mut SolveApp, ui: &mut egui::Ui, e: &mut Edit, id: egui::Id)
         return (None, false);
     }
     ui.ctx().output_mut(|o| o.ime = None);
-    let (key, mut rect) = if app.mobile.on { crate::ui_kit::number_pad_without_units(ui) } else { crate::ui_kit::number_pad(ui) };
+    let (key, mut rect) = crate::ui_kit::number_pad(ui);
     if app.mobile.on {
         rect = rect.union(crate::mobile::pad_extras(app, ui));
     }
