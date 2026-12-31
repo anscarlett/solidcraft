@@ -520,3 +520,30 @@ fn a_swipe_scrolls_the_model_tree_and_history() {
     let moved = before.1.iter().filter(|(name, at)| after.1.iter().any(|(n, to)| n == name && to.y < at.y - 50.0)).count();
     assert!(moved > 0, "nothing scrolled: {:?} {:?}", before.1, after.1);
 }
+
+#[test]
+fn press_and_hold_then_drag_reorders_history() {
+    let mut h = phone();
+    for i in 0..3 {
+        h.app.run("solid.box", json!({"length": "5", "width": "5", "height": "5", "center": [i * 10, 0, 0]})).unwrap();
+    }
+    h.frames(30);
+    tap(&mut h, handle_at("mobile:tab:left").expect("left tab"));
+    h.frames(30);
+    let order = |h: &Harness| h.app.session.doc.features.iter().map(|f| format!("{:?}", f.id)).collect::<Vec<_>>();
+    let mut rows = solidcraft_ui_registry::handles("timeline:");
+    rows.retain(|(name, _)| name != "timeline:rollback");
+    rows.sort_by(|a, b| a.1.y.total_cmp(&b.1.y));
+    let (first, last) = (rows.first().expect("rows").1, rows.last().expect("rows").1);
+    let before = order(&h);
+    // Held, then carried up past the first row in small steps.
+    h.frame_with(finger(egui::TouchPhase::Start, last));
+    h.frames(30);
+    for step in 1..=8 {
+        h.frame_with(finger(egui::TouchPhase::Move, last + (first - vec2(0.0, 8.0) - last) * (step as f32 / 8.0)));
+    }
+    h.frames(3);
+    h.frame_with(finger(egui::TouchPhase::End, first - vec2(0.0, 8.0)));
+    h.frames(10);
+    assert_ne!(before, order(&h), "not reordered: {rows:?}");
+}

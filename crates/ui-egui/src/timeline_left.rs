@@ -716,6 +716,7 @@ fn vertical_group_row(
         indent_group: previous_visible_group.filter(|previous| Some(*previous) != group.parent),
     });
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), crate::ui_kit::TREE_ROW_HEIGHT), crate::ui_kit::row_sense(ui.ctx()));
+    let response = crate::ui_kit::hold_to_drag(ui, response);
     drop_zones.push((rect, group.id));
     slots.push(VerticalSlot { y: rect.bottom(), position: if open { position } else { end_position }, group: Some(group.id), indent_group: None });
     if selected || response.hovered() {
@@ -1130,6 +1131,9 @@ fn feature_row(app: &mut SolveApp, ui: &mut egui::Ui, rows: &mut Rows, index: us
     if shown {
         let sense = if reference { Sense::click() } else { crate::ui_kit::row_sense(ui.ctx()) };
         let mut response = ui.interact(frame, row_id, sense);
+        if !reference {
+            response = crate::ui_kit::hold_to_drag(ui, response);
+        }
         response.set_intrinsic_size(size);
         let places = RowPlaces { rect, fold_rect, indent };
         feature_row_body(app, ui, rows, index, row_kind, fold.as_ref(), fold_open, places, response);
