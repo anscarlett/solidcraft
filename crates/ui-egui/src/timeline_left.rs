@@ -74,7 +74,7 @@ pub(crate) fn panel_contents(app: &mut SolveApp, ui: &mut egui::Ui) {
         .id_salt("sc_left_timeline_scroll")
         .min_scrolled_height(0.0)
         .auto_shrink([false, false])
-        .scroll_source(egui::scroll_area::ScrollSource { scroll_bar: true, mouse_wheel: true, ..egui::scroll_area::ScrollSource::NONE })
+        .scroll_source(crate::ui_kit::row_scroll_source(ui.ctx()))
         .show(ui, |ui| vertical_features(app, ui, names));
     crate::panel_runtime::report_content_extent(ui, top, output.content_size.y, true);
 }
@@ -715,7 +715,7 @@ fn vertical_group_row(
         group: group.parent,
         indent_group: previous_visible_group.filter(|previous| Some(*previous) != group.parent),
     });
-    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), crate::ui_kit::TREE_ROW_HEIGHT), Sense::click_and_drag());
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), crate::ui_kit::TREE_ROW_HEIGHT), crate::ui_kit::row_sense(ui.ctx()));
     drop_zones.push((rect, group.id));
     slots.push(VerticalSlot { y: rect.bottom(), position: if open { position } else { end_position }, group: Some(group.id), indent_group: None });
     if selected || response.hovered() {
@@ -1128,7 +1128,7 @@ fn feature_row(app: &mut SolveApp, ui: &mut egui::Ui, rows: &mut Rows, index: us
         || (egui::Popup::is_any_open(ui.ctx()) || crate::ui_kit::Menu::any_open(ui.ctx()))
         || draw_every_row();
     if shown {
-        let sense = if reference { Sense::click() } else { Sense::click_and_drag() };
+        let sense = if reference { Sense::click() } else { crate::ui_kit::row_sense(ui.ctx()) };
         let mut response = ui.interact(frame, row_id, sense);
         response.set_intrinsic_size(size);
         let places = RowPlaces { rect, fold_rect, indent };

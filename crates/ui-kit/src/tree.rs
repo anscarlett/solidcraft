@@ -242,6 +242,33 @@ pub fn tree_row_rect(ui: &egui::Ui, row: &Row<'_>) -> Rect {
     Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), height))
 }
 
+fn swipe_id() -> egui::Id {
+    egui::Id::unique("sc_swipe_scrolls")
+}
+
+/// For a host used by finger, as a phone is: a swipe over the lists scrolls them, so their rows
+/// are not dragged.
+pub fn set_swipe_scrolls(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(swipe_id(), true));
+}
+
+/// Whether [`set_swipe_scrolls`] was asked for.
+pub fn swipe_scrolls(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(swipe_id())).unwrap_or(false)
+}
+
+/// What a row that can be dragged senses.
+pub fn row_sense(ctx: &egui::Context) -> Sense {
+    if swipe_scrolls(ctx) { Sense::click() } else { Sense::click_and_drag() }
+}
+
+/// What scrolls a list of rows: the bar and the wheel, as a drag on the rows drags rows, or the
+/// finger too where [`swipe_scrolls`].
+pub fn row_scroll_source(ctx: &egui::Context) -> egui::scroll_area::ScrollSource {
+    let drags = egui::scroll_area::ScrollSource { scroll_bar: true, mouse_wheel: true, ..egui::scroll_area::ScrollSource::NONE };
+    if swipe_scrolls(ctx) { egui::scroll_area::ScrollSource::default() } else { drags }
+}
+
 pub fn tree_row(ui: &mut egui::Ui, id: egui::Id, row: &Row) -> RowResp {
     tree_row_with_badges(ui, id, row, |_| None, |_, _| 0.0)
 }
@@ -267,7 +294,7 @@ pub(crate) fn tree_row_with_badges(
     // A stable id per row (not the layout position), so a press and its release stay on the
     // same row while rows above open or close.
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let resp = ui.interact(r, id, Sense::click_and_drag());
+    let resp = ui.interact(r, id, row_sense(ui.ctx()));
     // While something is dragged (an appearance swatch, drawn under the pointer) `hovered` is
     // off; the row under the pointer still counts, so a drop lands on it.
     let dragged_over = egui::DragAndDrop::has_any_payload(ui.ctx()) && ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p));

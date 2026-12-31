@@ -675,6 +675,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     if !app.home.open {
         sketch_status(app, ctx);
         crate::mobile_axes::show(app, ctx);
+        ui_kit::set_swipe_scrolls(ctx);
     }
     let window = ctx.content_rect();
     if !window.is_positive() || !window.is_finite() {
@@ -837,6 +838,9 @@ fn open_bar(app: &mut SolveApp, ctx: &egui::Context, window: Rect, bar: Bar) {
         }
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
         child.set_clip_rect(inner);
+        // A finger swipes the lists: no scroll bars to catch.
+        let scroll = &mut child.spacing_mut().scroll;
+        (scroll.bar_width, scroll.floating_width, scroll.floating_allocated_width, scroll.bar_inner_margin) = (0.0, 0.0, 0.0, 0.0);
         match bar {
             Bar::Bottom => tools(app, &mut child),
             Bar::Left => tree(app, &mut child),
