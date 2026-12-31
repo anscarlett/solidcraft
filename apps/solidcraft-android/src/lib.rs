@@ -5,6 +5,7 @@
 mod crash_report;
 mod exit_info;
 mod keyboard;
+mod picker;
 mod tombstone;
 
 use crash_report::CrashReport;
@@ -24,6 +25,7 @@ struct Shell {
     android: android_activity::AndroidApp,
     /// Whether the system keyboard was last asked to show.
     typing: bool,
+    picker: picker::Picker,
 }
 
 impl Shell {
@@ -74,6 +76,7 @@ impl eframe::App for Shell {
         self.app.ui(ui);
         self.crash.show(ui.ctx());
         self.keyboard(ui.ctx());
+        self.picker.run(ui.ctx(), &self.android);
     }
 }
 
@@ -115,7 +118,8 @@ fn android_main(android: android_activity::AndroidApp) {
         Box::new(|cc| {
             solidcraft_ui_egui::install_logic_input_guard(&cc.egui_ctx);
             solidcraft_ui_egui::fonts::setup_fonts(&cc.egui_ctx);
-            let mut app = SolveApp::new(Session::default(), Services::default());
+            let picker = picker::Picker::default();
+            let mut app = SolveApp::new(Session::default(), picker.services(&cc.egui_ctx));
             solidcraft_ui_egui::prefs::apply_new_design(&mut app);
             // A phone has no mouse, and nothing saves this setting yet: one finger orbits, two pan
             // and pinch-zoom, and a finger held still and then dragged draws a selection box.
@@ -127,7 +131,7 @@ fn android_main(android: android_activity::AndroidApp) {
                 app.mobile.load(&text);
             }
             let saved = app.mobile.saved_text();
-            Ok(Box::new(Shell { app, crash, saved_file, saved, android: handle, typing: false }))
+            Ok(Box::new(Shell { app, crash, saved_file, saved, android: handle, typing: false, picker }))
         }),
     );
     if let Err(e) = run {
