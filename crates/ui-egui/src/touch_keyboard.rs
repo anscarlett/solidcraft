@@ -91,8 +91,11 @@ pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
             s.tapped = Some(id);
             ctx.data_mut(|data| data.remove::<egui::Id>(hide_id()));
         }
-        // A phone's pad opens by itself on a value field.
-        let asked = s.tapped == Some(id) || (app.mobile.on && ctx.data(|data| data.get_temp::<egui::Id>(hide_id())) != Some(id));
+        // A phone's pad opens by itself on a value field, but not for a move: the finger is for
+        // its arrows and rings, which the pad would cover.
+        let moving = matches!(app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::Move { .. }));
+        let by_itself = app.mobile.on && !moving && ctx.data(|data| data.get_temp::<egui::Id>(hide_id())) != Some(id);
+        let asked = s.tapped == Some(id) || by_itself;
         let wants_pad = asked && s.keyboard != Some(id) && crate::ui_kit::focused_value_field(ctx) == Some(id);
         if let Some(field) = field.filter(|_| wants_pad) {
             let (key, rect) = show_pad(app, ctx, field);
