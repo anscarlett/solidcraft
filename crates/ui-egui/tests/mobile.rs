@@ -458,7 +458,7 @@ fn a_selected_body_is_moved_from_the_widget_over_it() {
     );
     let after = centre(&h);
     let moved = after - before;
-    assert!(moved.x.abs() + moved.y.abs() + moved.z.abs() > 0.5, "the body stayed: {before:?} {after:?} {at:?}");
+    assert!(moved.x.abs() + moved.y.abs() + moved.z.abs() > 0.5, "the body stayed: {at:?} under {under:?} after drag {dragged}");
 }
 
 #[test]
