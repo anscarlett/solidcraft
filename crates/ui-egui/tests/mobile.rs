@@ -70,7 +70,7 @@ fn a_tab_slides_along_its_edge_unless_locked() {
     }
     let at = tab("top");
     tap(&mut h, at);
-    for key in ["lock", "size", "opacity"] {
+    for key in ["lock", "size_up", "opacity"] {
         tap(&mut h, handle_at(&format!("mobile:action:{key}")).expect(key));
     }
     close(&mut h, Bar::Top);
@@ -78,7 +78,7 @@ fn a_tab_slides_along_its_edge_unless_locked() {
     drag(&mut h, from, vec2(-90.0, 0.0));
     assert!((tab("bottom") - from).length() < 2.0, "a locked tab slid");
     let saved = h.app.mobile.saved_text();
-    assert!(saved.ends_with("1 1 1 0000"), "{saved}");
+    assert_eq!(saved.lines().nth(4), Some("115 1 1 0000"), "{saved}");
     let mut again = phone();
     again.app.mobile.load(&saved);
     assert_eq!(again.app.mobile.saved_text(), saved);
