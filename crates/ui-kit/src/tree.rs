@@ -262,6 +262,34 @@ pub fn row_sense(ctx: &egui::Context) -> Sense {
     if swipe_scrolls(ctx) { Sense::click() } else { Sense::click_and_drag() }
 }
 
+/// How long a finger holds a row still to pick it up: less than the long press that opens its
+/// menu, which still comes if the finger stays.
+const PICK_UP: f64 = 0.35;
+
+/// Where [`swipe_scrolls`], start dragging a row the finger has held still, so that press and
+/// hold then drag moves it while a swipe scrolls. Returns the row's response as it then stands.
+pub fn hold_to_drag(ui: &egui::Ui, response: egui::Response) -> egui::Response {
+    let ctx = ui.ctx();
+    if !swipe_scrolls(ctx) || !response.is_pointer_button_down_on() || ctx.dragged_id() == Some(response.id) {
+        return response;
+    }
+    let held = ui.input(|i| {
+        let still = i.pointer.press_origin().zip(i.pointer.latest_pos()).is_some_and(|(from, to)| from.distance(to) < 6.0);
+        i.pointer.press_start_time().filter(|_| still).map(|since| i.time - since)
+    });
+    match held {
+        Some(held) if held >= PICK_UP => {
+            ctx.set_dragged_id(response.id);
+            ui.interact(response.rect, response.id, Sense::click())
+        }
+        Some(held) => {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(PICK_UP - held));
+            response
+        }
+        None => response,
+    }
+}
+
 /// What scrolls a list of rows: the bar and the wheel, as a drag on the rows drags rows, or the
 /// finger too where [`swipe_scrolls`].
 pub fn row_scroll_source(ctx: &egui::Context) -> egui::scroll_area::ScrollSource {
@@ -295,6 +323,7 @@ pub(crate) fn tree_row_with_badges(
     // same row while rows above open or close.
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let resp = ui.interact(r, id, row_sense(ui.ctx()));
+    let resp = hold_to_drag(ui, resp);
     // While something is dragged (an appearance swatch, drawn under the pointer) `hovered` is
     // off; the row under the pointer still counts, so a drop lands on it.
     let dragged_over = egui::DragAndDrop::has_any_payload(ui.ctx()) && ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p));
