@@ -443,10 +443,19 @@ fn a_selected_body_is_moved_from_the_widget_over_it() {
         solidcraft_ui_registry::handles("move")
     );
     let (_, from) = at.first().cloned().expect("an arrow");
-    drag(&mut h, pos2(from.x, from.y), vec2(50.0, -50.0));
+    let under = h.ctx.layer_id_at(pos2(from.x, from.y));
+    drag(&mut h, pos2(from.x, from.y), vec2(-50.0, -30.0));
     h.frames(5);
-    tap(&mut h, button("done"));
+    let dragged = h.app.dialog.as_ref().map(|d| format!("{:?}", d.kind)).unwrap_or_default();
+    let done = button("done");
+    let over = h.ctx.layer_id_at(done);
+    tap(&mut h, done);
     h.frames(10);
+    assert!(
+        h.app.dialog.is_none(),
+        "not committed: under arrow {under:?}; after drag {dragged}; done at {done:?} under {over:?}; status {:?}",
+        h.app.status
+    );
     let after = centre(&h);
     let moved = after - before;
     assert!(moved.x.abs() + moved.y.abs() + moved.z.abs() > 0.5, "the body stayed: {before:?} {after:?} {at:?}");
