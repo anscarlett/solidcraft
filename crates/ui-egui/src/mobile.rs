@@ -44,7 +44,7 @@ const AIM_ABOVE: f32 = 80.0;
 const DOUBLE_TAP_SECS: f64 = 0.35;
 const DOUBLE_TAP_SLOP: f32 = 48.0;
 /// A fingertip target.
-const TOUCH: f32 = 48.0;
+pub(crate) const TOUCH: f32 = 48.0;
 const CELL: Vec2 = Vec2::new(88.0, 68.0);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -161,8 +161,8 @@ pub struct State {
     unit_of: Option<(Id, bool)>,
     /// Frames since a pad last showed: moving to the next field takes one or two without it.
     pub(crate) pad_gap: u8,
-    /// A move's card is up, for typed values.
-    pub(crate) move_values: bool,
+    /// The move in hand on the axes over the selection.
+    pub(crate) axes: crate::mobile_axes::State,
     /// The tool group shown in the bottom bar.
     group: usize,
     /// The last tools used, newest first: in the model, then in a sketch.
@@ -468,85 +468,6 @@ fn sketch_status(app: &mut SolveApp, ctx: &egui::Context) {
         });
 }
 
-/// Above the selection in the model: take hold of it, to move or to turn it. A drag anywhere
-/// else still turns the view.
-fn manipulate(app: &mut SolveApp, ctx: &egui::Context) {
-    use crate::dialogs_move::{FREE, TRANSLATE};
-    use solidcraft_engine::Sel;
-    if app.session.active_sketch.is_some() {
-        return;
-    }
-    let mode = match app.dialog.as_ref().map(|d| &d.kind) {
-        Some(crate::dialogs::Kind::Move { mode, .. }) => Some(*mode),
-        Some(_) => return,
-        None => None,
-    };
-    let movable = |s: &Sel| matches!(s, Sel::Body { .. } | Sel::Face { .. } | Sel::Edge { .. } | Sel::Vertex { .. } | Sel::Occurrence { .. });
-    app.mobile.move_values &= mode.is_some();
-    if app.tool.is_some() || (mode.is_none() && !app.session.selection.iter().any(movable)) {
-        return;
-    }
-    let window = ctx.content_rect();
-    // The selection's middle; a move in progress has emptied the selection into its own picks.
-    let middle = crate::viewport::selection_bounds(app).map(|b| b.center());
-    let at = middle.and_then(|p| crate::select_other::projection_now(app)?.to_screen(p)).unwrap_or(window.center());
-    let t = Tokens::get();
-    let text = solidcraft_ui_text::tr_label;
-    let size = vec2(if mode.is_some() { 5.0 } else { 2.0 } * 68.0, TOUCH);
-    let room = app.mobile.room(window).shrink(t.space_4);
-    // Clear of the arrows and rings, which are around the middle.
-    let corner = pos2(at.x - size.x / 2.0, at.y - 110.0 - size.y).clamp(room.min, (room.max - size).max(room.min));
-    let mut picked = None;
-    egui::Area::new(Id::unique("sc_mobile_manipulate")).order(egui::Order::Foreground).fixed_pos(corner).show(ctx, |ui| {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().interact_size = vec2(60.0, TOUCH);
-            let button = |ui: &mut egui::Ui, key: &str, label: String, lit: bool| {
-                let style = if lit { ui_kit::Button::Primary } else { ui_kit::Button::Normal };
-                let response = ui_kit::button(ui, &label, style);
-                crate::scenario::publish_target(&format!("mobile:manipulate:{key}"), response.rect);
-                response.clicked()
-            };
-            if button(ui, "move", text("Move").to_string(), mode == Some(TRANSLATE)) {
-                picked = Some(Ok(TRANSLATE));
-            }
-            if button(ui, "rotate", text("Rotate").to_string(), mode == Some(FREE)) {
-                picked = Some(Ok(FREE));
-            }
-            if mode.is_some() {
-                if button(ui, "values", text("Values").to_string(), app.mobile.move_values) {
-                    app.mobile.move_values = !app.mobile.move_values;
-                }
-                if button(ui, "done", text("Done").to_string(), false) {
-                    picked = Some(Err(egui::Key::Enter));
-                }
-                if button(ui, "cancel", text("Cancel").to_string(), false) {
-                    picked = Some(Err(egui::Key::Escape));
-                }
-            }
-        });
-    });
-    match picked {
-        Some(Ok(wanted)) => {
-            if app.dialog.is_none() {
-                app.start("solid.move");
-            }
-            if let Some(mut d) = app.dialog.take() {
-                if matches!(d.kind, crate::dialogs::Kind::Move { mode, .. } if mode != wanted) {
-                    crate::dialogs_move::switch_type(app, &mut d, wanted);
-                }
-                app.dialog = Some(d);
-            }
-            ctx.request_repaint();
-        }
-        Some(Err(key)) => {
-            ctx.memory_mut(|m| m.stop_text_input());
-            press(app, key);
-            ctx.request_repaint();
-        }
-        None => {}
-    }
-}
-
 /// Put the running tool down, keeping what it drew; with none running, clear the selection.
 fn select(app: &mut SolveApp) {
     if app.tool.is_some() {
@@ -572,7 +493,7 @@ pub(crate) fn hold_keys(app: &mut SolveApp, raw: &mut egui::RawInput) {
 }
 
 /// A key from the row, pressed and let go as a keyboard's would be.
-fn press(app: &mut SolveApp, key: egui::Key) {
+pub(crate) fn press(app: &mut SolveApp, key: egui::Key) {
     let modifiers = app.mobile.held;
     for pressed in [true, false] {
         app.synthetic.push(egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
@@ -753,7 +674,7 @@ pub(crate) fn workspace(app: &mut SolveApp, ui: &mut egui::Ui) {
 pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
     if !app.home.open {
         sketch_status(app, ctx);
-        manipulate(app, ctx);
+        crate::mobile_axes::show(app, ctx);
     }
     let window = ctx.content_rect();
     if !window.is_positive() || !window.is_finite() {

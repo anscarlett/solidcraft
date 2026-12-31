@@ -1642,6 +1642,8 @@ pub fn triad(app: &SolveApp, d: &Dialog) -> Option<gizmo::Triad> {
             };
             Some(gizmo::Triad { center: base + world_t, translate, rotate, frame: j.frame, axes, rings })
         }
+        // A phone draws its own axes and protractors over the selection (`mobile_axes`).
+        MoveConstraint::Free if app.mobile.on => None,
         MoveConstraint::Free => {
             let t = Vec3::new(len(app, x).unwrap_or(0.0), len(app, y).unwrap_or(0.0), len(app, z).unwrap_or(0.0));
             let on_body = if kept_turn(d) { moved_centre(app, d) } else { None };
@@ -1649,8 +1651,7 @@ pub fn triad(app: &SolveApp, d: &Dialog) -> Option<gizmo::Triad> {
                 Some(at) => at,
                 None => pivot(app, d)? + t,
             };
-            // A phone shows arrows or rings, not both: they are too close together for a finger.
-            Some(gizmo::Triad::world(center, !(app.mobile.on && *mode == FREE), *mode == FREE))
+            Some(gizmo::Triad::world(center, true, *mode == FREE))
         }
     }
 }

@@ -6965,8 +6965,8 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         app.viewport.dialog_rect = crate::scenario::rect_of("dialog:window").filter(|_| painted);
     } else {
         // On a phone a move is made on its arrows and rings, which the card would cover: the
-        // widget over them has Done and Cancel, and shows the card for typed values.
-        let bare = app.mobile.on && !app.mobile.move_values && app.session.active_sketch.is_none() && matches!(d.kind, Kind::Move { .. });
+        // axes over them have Done, Cancel and a box for typed values.
+        let bare = app.mobile.on && app.session.active_sketch.is_none() && matches!(d.kind, Kind::Move { .. });
         let response = if bare {
             None
         } else {
