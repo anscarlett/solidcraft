@@ -161,6 +161,8 @@ pub struct State {
     unit_of: Option<(Id, bool)>,
     /// Frames since a pad last showed: moving to the next field takes one or two without it.
     pub(crate) pad_gap: u8,
+    /// A move's card is up, for typed values.
+    pub(crate) move_values: bool,
     /// The tool group shown in the bottom bar.
     group: usize,
     /// The last tools used, newest first: in the model, then in a sketch.
@@ -480,6 +482,7 @@ fn manipulate(app: &mut SolveApp, ctx: &egui::Context) {
         None => None,
     };
     let movable = |s: &Sel| matches!(s, Sel::Body { .. } | Sel::Face { .. } | Sel::Edge { .. } | Sel::Vertex { .. } | Sel::Occurrence { .. });
+    app.mobile.move_values &= mode.is_some();
     if app.tool.is_some() || (mode.is_none() && !app.session.selection.iter().any(movable)) {
         return;
     }
@@ -489,7 +492,7 @@ fn manipulate(app: &mut SolveApp, ctx: &egui::Context) {
     let at = middle.and_then(|p| crate::select_other::projection_now(app)?.to_screen(p)).unwrap_or(window.center());
     let t = Tokens::get();
     let text = solidcraft_ui_text::tr_label;
-    let size = vec2(if mode.is_some() { 4.0 } else { 2.0 } * 68.0, TOUCH);
+    let size = vec2(if mode.is_some() { 5.0 } else { 2.0 } * 68.0, TOUCH);
     let room = app.mobile.room(window).shrink(t.space_4);
     // Clear of the arrows and rings, which are around the middle.
     let corner = pos2(at.x - size.x / 2.0, at.y - 110.0 - size.y).clamp(room.min, (room.max - size).max(room.min));
@@ -510,6 +513,9 @@ fn manipulate(app: &mut SolveApp, ctx: &egui::Context) {
                 picked = Some(Ok(FREE));
             }
             if mode.is_some() {
+                if button(ui, "values", text("Values").to_string(), app.mobile.move_values) {
+                    app.mobile.move_values = !app.mobile.move_values;
+                }
                 if button(ui, "done", text("Done").to_string(), false) {
                     picked = Some(Err(egui::Key::Enter));
                 }

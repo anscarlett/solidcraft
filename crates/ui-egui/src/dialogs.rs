@@ -6964,7 +6964,10 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         cancel = closed || action == crate::ui_kit::Action::Cancel;
         app.viewport.dialog_rect = crate::scenario::rect_of("dialog:window").filter(|_| painted);
     } else {
-        let response = window.open(&mut keep).show(ctx, |ui| {
+        // On a phone a move is made on its arrows and rings, which the card would cover: the
+        // widget over them has Done and Cancel, and shows the card for typed values.
+        let bare = app.mobile.on && !app.mobile.move_values && app.session.active_sketch.is_none() && matches!(d.kind, Kind::Move { .. });
+        let response = if bare { None } else { window.open(&mut keep).show(ctx, |ui| {
             painted = ui.is_visible() && !ui.is_sizing_pass();
             let mut collapsed = d.collapsed;
             // A study/configuration owns Enter for its cells, including when folded.
@@ -7039,7 +7042,7 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
                     crate::ui_kit::Action::None => {}
                 }
             }
-        });
+        }) };
         if let Some(size) = &sized {
             size.apply(ctx, resize, host.panel.width, host.panel.last_body_height(ctx), vp);
         }
