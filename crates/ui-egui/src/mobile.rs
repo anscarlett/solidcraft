@@ -14,6 +14,7 @@ use solidcraft_engine::CommandSpec;
 use solidcraft_theme::Tokens;
 
 use crate::SolveApp;
+use crate::sketch_state::SketchState;
 use crate::toolbar::FileAction;
 use crate::ui_kit::{self, Container, Surface};
 
@@ -427,6 +428,119 @@ fn grip_dots(ui: &egui::Ui, centre: egui::Pos2, across: bool) {
     }
 }
 
+/// Under the top tab while a sketch is open: whether it is fully constrained. A tap selects the
+/// constraints at fault.
+fn sketch_status(app: &mut SolveApp, ctx: &egui::Context) {
+    let Some(sid) = app.session.active_sketch else { return };
+    let world = app.session.model.state();
+    let Some(ss) = world.sketch(sid) else { return };
+    let (state, failing, redundant) = (SketchState::of(ss), ss.report.failing.clone(), ss.report.redundant.clone());
+    let t = Tokens::get();
+    let text = solidcraft_ui_text::tr_label;
+    let (words, ink) = match state {
+        SketchState::Conflict => (format!("{}: {}", text("Over-constrained"), failing.len().max(1)), t.sketch_conflict),
+        SketchState::Empty => return,
+        _ if !redundant.is_empty() => (format!("{}: {}", text("Redundant constraints"), redundant.len()), t.warning),
+        SketchState::Full => (state.text(), t.sketch_locked),
+        SketchState::Under(_) => (state.text(), t.sketch),
+    };
+    let window = ctx.content_rect();
+    let room = app.mobile.room(window);
+    egui::Area::new(Id::unique("sc_mobile_sketch_status"))
+        .order(egui::Order::Middle)
+        .pivot(egui::Align2::CENTER_TOP)
+        .fixed_pos(pos2(window.center().x, room.top() + KNOB + t.space_4))
+        .show(ctx, |ui| {
+            let button = egui::Button::new(egui::RichText::new(words).color(ink))
+                .fill(t.overlay)
+                .stroke(egui::Stroke::new(1.5, ink))
+                .min_size(vec2(0.0, TOUCH * 0.75));
+            let response = ui.add(button);
+            crate::scenario::publish_target("mobile:sketch_status", response.rect);
+            if response.clicked() {
+                let faults = if failing.is_empty() { &redundant } else { &failing };
+                if !faults.is_empty() {
+                    app.session.selection = faults.iter().map(|id| solidcraft_engine::Sel::SketchConstraint { id: id.clone() }).collect();
+                }
+            }
+        });
+}
+
+/// Above the selection in the model: take hold of it, to move or to turn it. A drag anywhere
+/// else still turns the view.
+fn manipulate(app: &mut SolveApp, ctx: &egui::Context) {
+    use crate::dialogs_move::{FREE, TRANSLATE};
+    use solidcraft_engine::Sel;
+    if app.session.active_sketch.is_some() {
+        return;
+    }
+    let mode = match app.dialog.as_ref().map(|d| &d.kind) {
+        Some(crate::dialogs::Kind::Move { mode, .. }) => Some(*mode),
+        Some(_) => return,
+        None => None,
+    };
+    let movable = |s: &Sel| matches!(s, Sel::Body { .. } | Sel::Face { .. } | Sel::Edge { .. } | Sel::Vertex { .. } | Sel::Occurrence { .. });
+    if app.tool.is_some() || (mode.is_none() && !app.session.selection.iter().any(movable)) {
+        return;
+    }
+    let window = ctx.content_rect();
+    // The selection's middle; a move in progress has emptied the selection into its own picks.
+    let middle = crate::viewport::selection_bounds(app).map(|b| b.center());
+    let at = middle.and_then(|p| crate::select_other::projection_now(app)?.to_screen(p)).unwrap_or(window.center());
+    let t = Tokens::get();
+    let text = solidcraft_ui_text::tr_label;
+    let size = vec2(if mode.is_some() { 4.0 } else { 2.0 } * 68.0, TOUCH);
+    let room = app.mobile.room(window).shrink(t.space_4);
+    // Clear of the arrows and rings, which are around the middle.
+    let corner = pos2(at.x - size.x / 2.0, at.y - 110.0 - size.y).clamp(room.min, (room.max - size).max(room.min));
+    let mut picked = None;
+    egui::Area::new(Id::unique("sc_mobile_manipulate")).order(egui::Order::Middle).fixed_pos(corner).show(ctx, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().interact_size = vec2(60.0, TOUCH);
+            let button = |ui: &mut egui::Ui, key: &str, label: String, lit: bool| {
+                let style = if lit { ui_kit::Button::Primary } else { ui_kit::Button::Normal };
+                let response = ui_kit::button(ui, &label, style);
+                crate::scenario::publish_target(&format!("mobile:manipulate:{key}"), response.rect);
+                response.clicked()
+            };
+            if button(ui, "move", text("Move").to_string(), mode == Some(TRANSLATE)) {
+                picked = Some(Ok(TRANSLATE));
+            }
+            if button(ui, "rotate", text("Rotate").to_string(), mode == Some(FREE)) {
+                picked = Some(Ok(FREE));
+            }
+            if mode.is_some() {
+                if button(ui, "done", text("Done").to_string(), false) {
+                    picked = Some(Err(egui::Key::Enter));
+                }
+                if button(ui, "cancel", text("Cancel").to_string(), false) {
+                    picked = Some(Err(egui::Key::Escape));
+                }
+            }
+        });
+    });
+    match picked {
+        Some(Ok(wanted)) => {
+            if app.dialog.is_none() {
+                app.start("solid.move");
+            }
+            if let Some(mut d) = app.dialog.take() {
+                if matches!(d.kind, crate::dialogs::Kind::Move { mode, .. } if mode != wanted) {
+                    crate::dialogs_move::switch_type(app, &mut d, wanted);
+                }
+                app.dialog = Some(d);
+            }
+            ctx.request_repaint();
+        }
+        Some(Err(key)) => {
+            ctx.memory_mut(|m| m.stop_text_input());
+            press(app, key);
+            ctx.request_repaint();
+        }
+        None => {}
+    }
+}
+
 /// Put the running tool down, keeping what it drew; with none running, clear the selection.
 fn select(app: &mut SolveApp) {
     if app.tool.is_some() {
@@ -631,6 +745,10 @@ pub(crate) fn workspace(app: &mut SolveApp, ui: &mut egui::Ui) {
 
 /// The tabs, the open bar and the buttons that stay.
 pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
+    if !app.home.open {
+        sketch_status(app, ctx);
+        manipulate(app, ctx);
+    }
     let window = ctx.content_rect();
     if !window.is_positive() || !window.is_finite() {
         return;

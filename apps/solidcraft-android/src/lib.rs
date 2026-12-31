@@ -4,6 +4,7 @@
 
 mod crash_report;
 mod exit_info;
+mod keyboard;
 mod tombstone;
 
 use crash_report::CrashReport;
@@ -17,16 +18,62 @@ const DEPTH_BITS: u8 = 24;
 struct Shell {
     app: SolveApp,
     crash: CrashReport,
+    /// Where the thumb tabs' places and the recent tools are saved, and what was last written there.
+    saved_file: Option<std::path::PathBuf>,
+    saved: String,
+    android: android_activity::AndroidApp,
+    /// Whether the system keyboard was last asked to show.
+    typing: bool,
+}
+
+impl Shell {
+    fn save_mobile(&mut self, ctx: &egui::Context) {
+        let Some(path) = &self.saved_file else { return };
+        // Not while a finger is still sliding a tab.
+        if ctx.input(|i| i.pointer.any_down()) {
+            return;
+        }
+        let text = self.app.mobile.saved_text();
+        if text != self.saved {
+            if let Err(e) = std::fs::write(path, &text) {
+                log::warn!("could not save the mobile layout: {e}");
+            }
+            self.saved = text;
+        }
+    }
+}
+
+impl Shell {
+    /// Ask for the keyboard as a text field takes input, and again on a tap, for one the user
+    /// has put away.
+    fn keyboard(&mut self, ctx: &egui::Context) {
+        let typing = ctx.output(|o| o.ime.is_some());
+        let tapped = ctx.input(|i| i.pointer.any_click());
+        if typing != self.typing || (typing && tapped) {
+            // SAFETY: the process's own JVM and activity, which outlive the app.
+            if let Err(e) = unsafe { keyboard::set(self.android.vm_as_ptr(), self.android.activity_as_ptr(), typing) } {
+                log::warn!("could not set the keyboard: {e}");
+            }
+            self.typing = typing;
+        }
+    }
 }
 
 impl eframe::App for Shell {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.app.logic(ctx);
+        self.save_mobile(ctx);
+    }
+
+    /// The keys the number pad and the key row press reach the app here, as on the desktop.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.app.raw_input_hook(raw);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.app.ui(ui);
         self.crash.show(ui.ctx());
+        self.keyboard(ui.ctx());
     }
 }
 
@@ -44,6 +91,8 @@ fn install_viewport(app: &mut SolveApp, rs: &eframe::egui_wgpu::RenderState) {
 fn android_main(android: android_activity::AndroidApp) {
     // SAFETY: the process's own JVM and activity, which outlive `android_main`.
     let exit = unsafe { exit_info::last_exit(android.vm_as_ptr(), android.activity_as_ptr()) };
+    let handle = android.clone();
+    let saved_file = android.internal_data_path().map(|dir| dir.join("mobile_tabs"));
     let crash = CrashReport::install(android.internal_data_path(), exit);
     solidcraft_engine_app::install();
     solidcraft_engine::kernel::start();
@@ -74,7 +123,11 @@ fn android_main(android: android_activity::AndroidApp) {
             if let Some(rs) = &cc.wgpu_render_state {
                 install_viewport(&mut app, rs);
             }
-            Ok(Box::new(Shell { app, crash }))
+            if let Some(text) = saved_file.as_ref().and_then(|path| std::fs::read_to_string(path).ok()) {
+                app.mobile.load(&text);
+            }
+            let saved = app.mobile.saved_text();
+            Ok(Box::new(Shell { app, crash, saved_file, saved, android: handle, typing: false }))
         }),
     );
     if let Err(e) = run {

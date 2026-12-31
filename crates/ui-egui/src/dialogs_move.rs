@@ -103,7 +103,7 @@ pub fn type_row(app: &SolveApp, d: &mut Dialog, host: &mut impl ToolBody) {
 }
 
 /// Change the Move Type to `m`, keeping the move made so far.
-fn switch_type(app: &SolveApp, d: &mut Dialog, m: usize) {
+pub(crate) fn switch_type(app: &SolveApp, d: &mut Dialog, m: usize) {
     // Free Move without a turn is a translation, as Translate is: its X, Y and Z go on as typed,
     // so a parameter they name still drives the move. Folded into `chain` they would be numbers.
     let carried = if m == TRANSLATE { unturned_free_translation(app, d) } else { None };
@@ -1649,7 +1649,8 @@ pub fn triad(app: &SolveApp, d: &Dialog) -> Option<gizmo::Triad> {
                 Some(at) => at,
                 None => pivot(app, d)? + t,
             };
-            Some(gizmo::Triad::world(center, true, *mode == FREE))
+            // A phone shows arrows or rings, not both: they are too close together for a finger.
+            Some(gizmo::Triad::world(center, !(app.mobile.on && *mode == FREE), *mode == FREE))
         }
     }
 }

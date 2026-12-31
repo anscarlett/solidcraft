@@ -3267,7 +3267,21 @@ fn glyphs(app: &SolveApp, painter: &egui::Painter, proj: &Proj, hover: Option<Po
             }
             let r = egui::Rect::from_center_size(*sp, egui::vec2(glyph, glyph));
             painter.rect_filled(r, tk.radius_sm.saturating_sub(1), if lit { tk.accent_soft } else { tk.glyph_bg });
-            painter.rect_stroke(r, tk.radius_sm.saturating_sub(1), Stroke::new(1.0, if lit { col } else { tk.glyph_edge }), egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                r,
+                tk.radius_sm.saturating_sub(1),
+                Stroke::new(
+                    1.0,
+                    if lit {
+                        col
+                    } else if app.mobile.on {
+                        tk.text_dim
+                    } else {
+                        tk.glyph_edge
+                    },
+                ),
+                egui::StrokeKind::Inside,
+            );
             crate::icons::paint_icon(painter, r.shrink(2.0 * scale), "c_fix", f32::from(col.a()) / 255.0);
             drawn_fixed.push((id.clone(), *sp));
             continue;
@@ -3300,7 +3314,19 @@ fn glyphs(app: &SolveApp, painter: &egui::Painter, proj: &Proj, hover: Option<Po
         painter.rect_stroke(
             r,
             tk.radius_sm.saturating_sub(1),
-            Stroke::new(1.0, if failing || lit { col } else { tk.glyph_edge }),
+            // On a phone a red outline means a fault and nothing else.
+            Stroke::new(
+                1.0,
+                if failing || lit {
+                    col
+                } else if !app.mobile.on {
+                    tk.glyph_edge
+                } else if redundant {
+                    tk.warning
+                } else {
+                    tk.text_dim
+                },
+            ),
             egui::StrokeKind::Inside,
         );
         let pattern_icon = ss.sketch.patterns.iter().find(|p| p.instances.first().and_then(|i| i.constraints.first()) == Some(id)).map(|p| {

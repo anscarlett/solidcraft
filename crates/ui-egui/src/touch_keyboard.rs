@@ -102,7 +102,10 @@ pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
             }
             app.synthetic.extend(key.map(pad_events).unwrap_or_default());
         }
-        if (s.tapped != Some(id) && !app.mobile.on) || pad.is_some() || (app.mobile.on && s.keyboard != Some(id)) {
+        // On a phone a value field keeps to the pad (its Keyboard key, or none while hidden);
+        // any other field takes the system keyboard.
+        let padded = app.mobile.on && crate::ui_kit::focused_value_field(ctx) == Some(id) && s.keyboard != Some(id);
+        if (s.tapped != Some(id) && !app.mobile.on) || pad.is_some() || padded {
             ctx.output_mut(|o| o.ime = None);
         }
     }
