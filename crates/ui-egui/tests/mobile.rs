@@ -491,7 +491,7 @@ fn a_text_field_asks_for_the_keyboard_and_the_sketch_says_it_is_free() {
 fn a_swipe_scrolls_the_model_tree_and_history() {
     let mut h = phone();
     for i in 0..40 {
-        h.app.run("solid.box", json!({"length": "5", "width": "5", "height": "5", "center": [i * 10, 0]})).unwrap();
+        h.app.run("solid.box", json!({"length": "5", "width": "5", "height": "5", "center": [i * 10, 0, 0]})).unwrap();
     }
     h.frames(30);
     tap(&mut h, handle_at("mobile:tab:left").expect("left tab"));
