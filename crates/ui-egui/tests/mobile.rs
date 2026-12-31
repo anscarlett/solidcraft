@@ -422,7 +422,10 @@ fn a_selected_body_is_moved_from_the_widget_over_it() {
     h.frames(5);
     tap(&mut h, button("move"));
     h.frames(5);
-    let centre = |h: &Harness| h.app.session.model.state().body(&body).expect("body").mesh().bounds().center();
+    let centre = |h: &Harness| {
+        use solidcraft_engine::geom::MeshGeom as _;
+        h.app.session.model.state().body(&body).expect("body").mesh().bounds().center()
+    };
     let before = centre(&h);
     let at = solidcraft_ui_registry::handles("move_x");
     assert!(!at.is_empty(), "arrows");
