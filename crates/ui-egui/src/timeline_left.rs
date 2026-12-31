@@ -911,7 +911,8 @@ pub(crate) fn vertical_features(app: &mut SolveApp, ui: &mut egui::Ui, names: bo
         hovered: None,
         edit: None,
     };
-    let pointer = ui.input(|input| input.pointer.hover_pos());
+    // A finger that lifts is gone the same frame, so its drop is where it was last.
+    let pointer = ui.input(|input| input.pointer.hover_pos().or_else(|| input.pointer.interact_pos().filter(|_| input.pointer.any_released())));
     let mut slots = Vec::new();
     let mut folder_drop_zones = Vec::new();
     let mut shown_groups = std::collections::BTreeSet::new();

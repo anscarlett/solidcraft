@@ -1069,11 +1069,14 @@ impl Rows<'_> {
     /// report the move. Drags of other kinds of payload are left alone.
     fn drop_target(&mut self, id: NodeId, response: &egui::Response, drops: Drops, own: Option<&dyn Fn(&Dragged, Zone) -> bool>) -> Option<Zone> {
         let dragged = egui::DragAndDrop::payload::<Dragged>(self.ui.ctx())?;
-        if dragged.ids.contains(&id) || !response.contains_pointer() {
+        // A finger that lifts is gone the same frame, so its drop is where it was last.
+        let lifted_here =
+            self.ui.input(|i| i.pointer.any_released() && i.pointer.interact_pos().is_some_and(|p| response.interact_rect.contains(p)));
+        if dragged.ids.contains(&id) || !(response.contains_pointer() || lifted_here) {
             return None;
         }
         let r = response.rect;
-        let at = self.ui.input(|i| i.pointer.hover_pos().or(i.pointer.latest_pos()));
+        let at = self.ui.input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
         let pointer = if at.is_some_and(|p| p.y < r.top() + r.height() * BEFORE_ZONE) { Zone::Before } else { Zone::Into };
         // The zones the drop may take, first choice first: a row taking one takes it anywhere; a
         // row taking both takes a drop before it in its top part, or inside it there when the
