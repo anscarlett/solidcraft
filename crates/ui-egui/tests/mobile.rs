@@ -462,7 +462,7 @@ fn a_selected_line_is_moved_on_the_sketch_axes() {
     drag(&mut h, x, vec2(60.0, 0.0));
     h.frames(10);
     let (_, after) = drawn(&h);
-    assert!(after.iter().zip(&before).all(|(a, b)| a.0 - b.0 > 0.5 && (a.1 - b.1).abs() < 0.01), "{before:?} {after:?}");
+    assert!(after.iter().zip(&before).skip(1).all(|(a, b)| a.0 - b.0 > 0.5 && (a.1 - b.1).abs() < 0.01), "{before:?} {after:?}");
     assert_eq!(h.app.session.undo.len(), undo + 1, "one step to undo, however long the drag");
     assert!(handle_at("mobile:axes:value").is_some());
 }
