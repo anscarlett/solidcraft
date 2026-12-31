@@ -465,6 +465,17 @@ fn a_selected_line_is_moved_on_the_sketch_axes() {
     assert!(after.iter().zip(&before).skip(1).all(|(a, b)| a.0 - b.0 > 0.5 && (a.1 - b.1).abs() < 0.01), "{before:?} {after:?}");
     assert_eq!(h.app.session.undo.len(), undo + 1, "one step to undo, however long the drag");
     assert!(handle_at("mobile:axes:value").is_some());
+
+    // The protractor turns it in the sketch's plane, keeping its length.
+    let (_, moved) = drawn(&h);
+    let turn = handle_at("mobile:axes:rz").expect("protractor");
+    drag(&mut h, turn, vec2(-40.0, -40.0));
+    h.frames(10);
+    let (_, turned) = drawn(&h);
+    let along = |p: &[(f64, f64)]| (p[2].0 - p[1].0, p[2].1 - p[1].1);
+    let (a, b) = (along(&moved), along(&turned));
+    assert!((a.1.atan2(a.0) - b.1.atan2(b.0)).abs() > 0.05, "not turned: {moved:?} {turned:?}");
+    assert!((a.0.hypot(a.1) - b.0.hypot(b.1)).abs() < 0.01, "stretched: {moved:?} {turned:?}");
 }
 
 #[test]

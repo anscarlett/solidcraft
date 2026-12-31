@@ -1,10 +1,10 @@
 //! Axes and protractors over the selection on a phone: drag an axis to move along it, drag a
 //! protractor to turn in its plane, or type the figure into the box either brings up.
 
+use cad_values::Vec3;
 use egui::{Color32, Id, Pos2, Sense, Shape, Stroke, pos2, vec2};
 use serde_json::json;
 use solidcraft_engine::Sel;
-use cad_values::Vec3;
 use solidcraft_engine::geom::prelude::*;
 use solidcraft_theme::Tokens;
 
@@ -206,7 +206,13 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
             continue;
         }
         painter.arrow(middle, along, Stroke::new(3.0, colour));
-        painter.text(tip + along.normalized() * 14.0, egui::Align2::CENTER_CENTER, ["X", "Y", "Z"][k.min(2)], egui::FontId::proportional(14.0), colour);
+        painter.text(
+            tip + along.normalized() * 14.0,
+            egui::Align2::CENTER_CENTER,
+            ["X", "Y", "Z"][k.min(2)],
+            egui::FontId::proportional(14.0),
+            colour,
+        );
         grips.push((k, ["x", "y", "z"][k.min(2)], tip));
     }
     painter.circle_filled(middle, 4.0, tk.text);
