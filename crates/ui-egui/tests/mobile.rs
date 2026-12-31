@@ -469,3 +469,22 @@ fn a_text_field_asks_for_the_keyboard_and_the_sketch_says_it_is_free() {
     h.frames(20);
     assert!(handle_at("mobile:sketch_status").is_some());
 }
+
+#[test]
+fn a_finger_tap_on_a_body_brings_up_the_move_widget() {
+    let mut h = phone();
+    h.app.run("solid.box", json!({"length": "20", "width": "20", "height": "20"})).unwrap();
+    h.frames(60);
+    let middle = h.ctx.content_rect().center();
+    let mut log = String::new();
+    for (name, at) in [("middle", middle), ("above", middle - vec2(0.0, 40.0)), ("below", middle + vec2(0.0, 40.0))] {
+        h.app.session.selection.clear();
+        h.frames(3);
+        finger(&mut h, egui::TouchPhase::Start, at);
+        finger(&mut h, egui::TouchPhase::End, at);
+        h.frames(10);
+        log += &format!("{name}: {:?} widget {:?}; ", h.app.session.selection, handle_at("mobile:manipulate:move"));
+    }
+    assert!(handle_at("mobile:manipulate:move").is_some(), "{log}");
+    panic!("{log}");
+}
