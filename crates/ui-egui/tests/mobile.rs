@@ -410,55 +410,60 @@ fn the_bars_resize_and_the_floating_bar_moves() {
 }
 
 #[test]
-fn a_selected_body_is_moved_from_the_widget_over_it() {
+fn a_selected_body_is_moved_and_turned_on_the_axes_over_it() {
     let mut h = phone();
     h.app.run("solid.box", json!({"length": "20", "width": "20", "height": "20"})).unwrap();
-    h.frames(30);
+    h.frames(60);
     let body = h.app.session.model.state().bodies.first().expect("body").name.clone();
-    h.app.session.selection = vec![solidcraft_engine::Sel::Body { name: body.clone() }];
-    h.frames(5);
-    let button = |name: &str| handle_at(&format!("mobile:manipulate:{name}")).unwrap_or_else(|| panic!("{name}"));
-    tap(&mut h, button("rotate"));
-    h.frames(5);
-    let pressed = button("move");
-    let over = h.ctx.layer_id_at(pressed);
-    tap(&mut h, pressed);
-    h.frames(5);
-    let mode = h.app.dialog.as_ref().and_then(|d| match &d.kind {
-        solidcraft_ui_egui::dialogs::Kind::Move { mode, .. } => Some(*mode),
-        _ => None,
-    });
-    assert_eq!(mode, Some(1), "Move pressed at {pressed:?}, under {over:?}, buttons now {:?}", solidcraft_ui_registry::handles("mobile:manipulate"));
     let centre = |h: &Harness| {
         use solidcraft_engine::geom::MeshGeom as _;
         h.app.session.model.state().body(&body).expect("body").mesh().bounds().center()
     };
     let before = centre(&h);
-    let at = solidcraft_ui_registry::handles("move_x");
-    assert!(
-        !at.is_empty(),
-        "arrows: dialog {:?} error {:?} handles {:?}",
-        h.app.dialog.as_ref().map(|d| (&d.kind, d.inputs.first().map(|i| &i.items))),
-        h.app.status,
-        solidcraft_ui_registry::handles("move")
-    );
-    let (_, from) = at.first().cloned().expect("an arrow");
-    let under = h.ctx.layer_id_at(pos2(from.x, from.y));
-    drag(&mut h, pos2(from.x, from.y), vec2(-50.0, -30.0));
-    h.frames(5);
-    let dragged = h.app.dialog.as_ref().map(|d| format!("{:?}", d.kind)).unwrap_or_default();
-    let done = button("done");
-    let over = h.ctx.layer_id_at(done);
-    tap(&mut h, done);
+    // A tap on the body, as a finger makes it.
+    let middle = h.ctx.content_rect().center();
+    finger(&mut h, egui::TouchPhase::Start, middle);
+    finger(&mut h, egui::TouchPhase::End, middle);
     h.frames(10);
-    assert!(
-        h.app.dialog.is_none(),
-        "not committed: under arrow {under:?}; after drag {dragged}; done at {done:?} under {over:?}; status {:?}",
-        h.app.status
-    );
+    let picked = h.app.session.selection.clone();
+    let grip = |name: &str| handle_at(&format!("mobile:axes:{name}")).unwrap_or_else(|| panic!("{name}: tapped {picked:?}"));
+    let x = grip("x");
+    grip("rz");
+    drag(&mut h, x, vec2(-60.0, -40.0));
+    h.frames(10);
+    let dialog = h.app.dialog.as_ref().map(|d| format!("{:?}", d.kind));
+    tap(&mut h, grip("done"));
+    h.frames(30);
+    assert!(h.app.dialog.is_none(), "{dialog:?} {:?}", h.app.status);
     let after = centre(&h);
     let moved = after - before;
-    assert!(moved.x.abs() + moved.y.abs() + moved.z.abs() > 0.5, "the body stayed: {at:?} under {under:?} after drag {dragged}");
+    assert!(moved.x.abs() > 0.5 && moved.y.abs() < 0.01 && moved.z.abs() < 0.01, "{before:?} {after:?} {dialog:?}");
+}
+
+#[test]
+fn a_selected_line_is_moved_on_the_sketch_axes() {
+    let mut h = phone();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.app.run("sketch.line", json!({"points": [[0, 0], [20, 7]]})).unwrap();
+    h.frames(30);
+    let drawn = |h: &Harness| {
+        let sketch = h.app.session.active_sketch.expect("sketch");
+        let sketch = &h.app.session.model.state().sketch(sketch).expect("sketch").sketch;
+        (sketch.curves.first().expect("line").id.clone(), sketch.points.iter().map(|p| (p.pos.x, p.pos.y)).collect::<Vec<_>>())
+    };
+    let (line, before) = drawn(&h);
+    h.app.session.selection = vec![solidcraft_engine::Sel::SketchCurve { id: line, sketch: None }];
+    h.frames(10);
+    let undo = h.app.session.undo.len();
+    let x = handle_at("mobile:axes:x").expect("x");
+    handle_at("mobile:axes:rz").expect("protractor");
+    assert!(handle_at("mobile:axes:z").is_none());
+    drag(&mut h, x, vec2(60.0, 0.0));
+    h.frames(10);
+    let (_, after) = drawn(&h);
+    assert!(after.iter().zip(&before).all(|(a, b)| a.0 - b.0 > 0.5 && (a.1 - b.1).abs() < 0.01), "{before:?} {after:?}");
+    assert_eq!(h.app.session.undo.len(), undo + 1, "one step to undo, however long the drag");
+    assert!(handle_at("mobile:axes:value").is_some());
 }
 
 #[test]
@@ -468,23 +473,4 @@ fn a_text_field_asks_for_the_keyboard_and_the_sketch_says_it_is_free() {
     h.app.run("sketch.line", json!({"points": [[0, 0], [20, 7]]})).unwrap();
     h.frames(20);
     assert!(handle_at("mobile:sketch_status").is_some());
-}
-
-#[test]
-fn a_finger_tap_on_a_body_brings_up_the_move_widget() {
-    let mut h = phone();
-    h.app.run("solid.box", json!({"length": "20", "width": "20", "height": "20"})).unwrap();
-    h.frames(60);
-    let middle = h.ctx.content_rect().center();
-    let mut log = String::new();
-    for (name, at) in [("middle", middle), ("above", middle - vec2(0.0, 40.0)), ("below", middle + vec2(0.0, 40.0))] {
-        h.app.session.selection.clear();
-        h.frames(3);
-        finger(&mut h, egui::TouchPhase::Start, at);
-        finger(&mut h, egui::TouchPhase::End, at);
-        h.frames(10);
-        log += &format!("{name}: {:?} widget {:?}; ", h.app.session.selection, handle_at("mobile:manipulate:move"));
-    }
-    assert!(handle_at("mobile:manipulate:move").is_some(), "{log}");
-    panic!("{log}");
 }
