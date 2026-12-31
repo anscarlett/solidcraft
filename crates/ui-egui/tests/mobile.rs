@@ -422,8 +422,8 @@ fn a_selected_body_is_moved_and_turned_on_the_axes_over_it() {
     let before = centre(&h);
     // A tap on the body, as a finger makes it.
     let middle = h.ctx.content_rect().center();
-    finger(&mut h, egui::TouchPhase::Start, middle);
-    finger(&mut h, egui::TouchPhase::End, middle);
+    h.frame_with(finger(egui::TouchPhase::Start, middle));
+    h.frame_with(finger(egui::TouchPhase::End, middle));
     h.frames(10);
     let picked = h.app.session.selection.clone();
     let grip = |name: &str| handle_at(&format!("mobile:axes:{name}")).unwrap_or_else(|| panic!("{name}: tapped {picked:?}"));
@@ -448,7 +448,8 @@ fn a_selected_line_is_moved_on_the_sketch_axes() {
     h.frames(30);
     let drawn = |h: &Harness| {
         let sketch = h.app.session.active_sketch.expect("sketch");
-        let sketch = &h.app.session.model.state().sketch(sketch).expect("sketch").sketch;
+        let state = h.app.session.model.state();
+        let sketch = &state.sketch(sketch).expect("sketch").sketch;
         (sketch.curves.first().expect("line").id.clone(), sketch.points.iter().map(|p| (p.pos.x, p.pos.y)).collect::<Vec<_>>())
     };
     let (line, before) = drawn(&h);
