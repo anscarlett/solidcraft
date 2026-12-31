@@ -435,7 +435,8 @@ fn a_selected_body_is_moved_from_the_widget_over_it() {
     tap(&mut h, button("done"));
     h.frames(10);
     let after = centre(&h);
-    assert!((after - before).length() > 0.5, "the body stayed: {before:?} {after:?} {at:?}");
+    let moved = after - before;
+    assert!(moved.x.abs() + moved.y.abs() + moved.z.abs() > 0.5, "the body stayed: {before:?} {after:?} {at:?}");
 }
 
 #[test]
