@@ -21,14 +21,18 @@ jobs:
       - name: Add the Android target
         run: rustup target add aarch64-linux-android
 
-      # Keeps what was compiled between runs, the workspace's crates included (solidcore is a
-      # large part of the build and seldom changes). A cache is written once per key and never
-      # updated, so change `key` when the build's flags change, or every run rebuilds it all.
-      # Not saved from a failed run, for the same reason.
-      - uses: Swatinem/rust-cache@v2.9.2
+      # Keeps everything compiled between runs, as it is. Not rust-cache: it prunes what
+      # `cargo metadata` doesn't list, the rebuilt standard library among it, and then every
+      # crate builds again. Each run saves its own copy and the next restores the newest;
+      # a new Cargo.lock starts afresh, so `target` doesn't grow without end.
+      - uses: actions/cache@v6
         with:
-          key: native-tls
-          cache-workspace-crates: true
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: apk-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}
+          restore-keys: apk-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
 
       - name: Install cargo-apk2
         run: cargo install cargo-apk2 --version 1.7.0 --locked
