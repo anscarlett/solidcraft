@@ -934,7 +934,7 @@ fn hierarchy_for(app: &SolveApp, sel: &Sel) -> Vec<GroupSeg> {
 // Opening, picking, closing
 // ---------------------------------------------------------------------------------------------
 
-fn projection_now(app: &SolveApp) -> Option<Proj> {
+pub(crate) fn projection_now(app: &SolveApp) -> Option<Proj> {
     app.viewport.rect.map(|r| crate::viewport::projection(app, r))
 }
 

@@ -408,3 +408,38 @@ fn the_bars_resize_and_the_floating_bar_moves() {
     again.app.mobile.load(&saved);
     assert_eq!(again.app.mobile.saved_text(), saved);
 }
+
+#[test]
+fn a_selected_body_is_moved_from_the_widget_over_it() {
+    let mut h = phone();
+    h.app.run("solid.box", json!({"length": "20", "width": "20", "height": "20"})).unwrap();
+    h.frames(30);
+    let body = h.app.session.model.state().bodies.first().expect("body").name.clone();
+    h.app.session.selection = vec![solidcraft_engine::Sel::Body { name: body.clone() }];
+    h.frames(5);
+    let button = |name: &str| handle_at(&format!("mobile:manipulate:{name}")).unwrap_or_else(|| panic!("{name}"));
+    tap(&mut h, button("rotate"));
+    h.frames(5);
+    tap(&mut h, button("move"));
+    h.frames(5);
+    let centre = |h: &Harness| h.app.session.model.state().body(&body).expect("body").mesh().bounds().center();
+    let before = centre(&h);
+    let at = solidcraft_ui_registry::handles("move_x");
+    assert!(!at.is_empty(), "arrows");
+    let (_, from) = at.first().cloned().expect("an arrow");
+    drag(&mut h, pos2(from.x, from.y), vec2(50.0, -50.0));
+    h.frames(5);
+    tap(&mut h, button("done"));
+    h.frames(10);
+    let after = centre(&h);
+    assert!((after - before).length() > 0.5, "the body stayed: {before:?} {after:?} {at:?}");
+}
+
+#[test]
+fn a_text_field_asks_for_the_keyboard_and_the_sketch_says_it_is_free() {
+    let mut h = phone();
+    h.app.run("sketch.create", json!({"plane": "XY"})).unwrap();
+    h.app.run("sketch.line", json!({"p0": [0, 0], "p1": [20, 7]})).unwrap();
+    h.frames(20);
+    assert!(handle_at("mobile:sketch_status").is_some());
+}

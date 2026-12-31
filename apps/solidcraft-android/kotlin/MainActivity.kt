@@ -6,6 +6,7 @@ import android.os.Build
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.inputmethod.InputMethodManager
 
 /**
  * The Rust app's activity, with what only the Android side can do: full screen, and keeping the
@@ -17,6 +18,21 @@ class MainActivity : NativeActivity() {
         if (hasFocus) {
             fullScreen()
             claimSideEdges()
+        }
+    }
+
+    /** Called from Rust as a text field takes or leaves the keyboard. */
+    fun setKeyboard(show: Boolean) {
+        runOnUiThread {
+            val input = getSystemService(InputMethodManager::class.java)
+            val view = window.decorView
+            if (show) {
+                view.isFocusableInTouchMode = true
+                view.requestFocus()
+                input.showSoftInput(view, InputMethodManager.SHOW_FORCED)
+            } else {
+                input.hideSoftInputFromWindow(view.windowToken, 0)
+            }
         }
     }
 

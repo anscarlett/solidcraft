@@ -4,6 +4,7 @@
 
 mod crash_report;
 mod exit_info;
+mod keyboard;
 mod tombstone;
 
 use crash_report::CrashReport;
@@ -20,6 +21,9 @@ struct Shell {
     /// Where the thumb tabs' places and the recent tools are saved, and what was last written there.
     saved_file: Option<std::path::PathBuf>,
     saved: String,
+    android: android_activity::AndroidApp,
+    /// Whether the system keyboard was last asked to show.
+    typing: bool,
 }
 
 impl Shell {
@@ -39,6 +43,22 @@ impl Shell {
     }
 }
 
+impl Shell {
+    /// Ask for the keyboard as a text field takes input, and again on a tap, for one the user
+    /// has put away.
+    fn keyboard(&mut self, ctx: &egui::Context) {
+        let typing = ctx.output(|o| o.ime.is_some());
+        let tapped = ctx.input(|i| i.pointer.any_click());
+        if typing != self.typing || (typing && tapped) {
+            // SAFETY: the process's own JVM and activity, which outlive the app.
+            if let Err(e) = unsafe { keyboard::set(self.android.vm_as_ptr(), self.android.activity_as_ptr(), typing) } {
+                log::warn!("could not set the keyboard: {e}");
+            }
+            self.typing = typing;
+        }
+    }
+}
+
 impl eframe::App for Shell {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.app.logic(ctx);
@@ -53,6 +73,7 @@ impl eframe::App for Shell {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.app.ui(ui);
         self.crash.show(ui.ctx());
+        self.keyboard(ui.ctx());
     }
 }
 
@@ -70,6 +91,7 @@ fn install_viewport(app: &mut SolveApp, rs: &eframe::egui_wgpu::RenderState) {
 fn android_main(android: android_activity::AndroidApp) {
     // SAFETY: the process's own JVM and activity, which outlive `android_main`.
     let exit = unsafe { exit_info::last_exit(android.vm_as_ptr(), android.activity_as_ptr()) };
+    let handle = android.clone();
     let saved_file = android.internal_data_path().map(|dir| dir.join("mobile_tabs"));
     let crash = CrashReport::install(android.internal_data_path(), exit);
     solidcraft_engine_app::install();
@@ -105,7 +127,7 @@ fn android_main(android: android_activity::AndroidApp) {
                 app.mobile.load(&text);
             }
             let saved = app.mobile.saved_text();
-            Ok(Box::new(Shell { app, crash, saved_file, saved }))
+            Ok(Box::new(Shell { app, crash, saved_file, saved, android: handle, typing: false }))
         }),
     );
     if let Err(e) = run {
