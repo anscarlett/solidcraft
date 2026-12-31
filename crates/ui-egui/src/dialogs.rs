@@ -6964,82 +6964,90 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
         cancel = closed || action == crate::ui_kit::Action::Cancel;
         app.viewport.dialog_rect = crate::scenario::rect_of("dialog:window").filter(|_| painted);
     } else {
-        let response = window.open(&mut keep).show(ctx, |ui| {
-            painted = ui.is_visible() && !ui.is_sizing_pass();
-            let mut collapsed = d.collapsed;
-            // A study/configuration owns Enter for its cells, including when folded.
-            let cell_enter = matches!(&d.kind, Kind::Motion(k) if k.wide()) || matches!(&d.kind, Kind::Material { editor, .. } if editor.editing());
-            if cell_enter && collapsed {
-                ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
-            }
-            let mut symbol_clicked = false;
-            let mut body = |ui: &mut egui::Ui, d: &mut Dialog| {
-                d.sync_fillet_chain(&app.session);
-                d.sync_input_chains(&app.session);
-                let (accepted, fields) = crate::ui_kit::value_fields(ctx, || dense::rows(app, ctx, d, ui));
-                enter |= accepted;
-                value_fields = fields;
-                d.sync_fillet_chain(&app.session);
-                d.sync_input_chains(&app.session);
-                if cell_enter {
-                    ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        // On a phone a move is made on its arrows and rings, which the card would cover: the
+        // widget over them has Done and Cancel, and shows the card for typed values.
+        let bare = app.mobile.on && !app.mobile.move_values && app.session.active_sketch.is_none() && matches!(d.kind, Kind::Move { .. });
+        let response = if bare {
+            None
+        } else {
+            window.open(&mut keep).show(ctx, |ui| {
+                painted = ui.is_visible() && !ui.is_sizing_pass();
+                let mut collapsed = d.collapsed;
+                // A study/configuration owns Enter for its cells, including when folded.
+                let cell_enter =
+                    matches!(&d.kind, Kind::Motion(k) if k.wide()) || matches!(&d.kind, Kind::Material { editor, .. } if editor.editing());
+                if cell_enter && collapsed {
+                    ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
                 }
-                let text = app.applying.as_ref().map(|job| {
-                    let seconds = ((crate::now_ms() - job.started) / 1000.0).floor().max(0.0);
-                    tr!("dialog.computing", seconds = &format!("{seconds:.0}"))
-                });
-                crate::ui_kit::ComputeStatus { text, busy: app.applying.is_some() || app.preview.busy, applying: app.applying.is_some() }
-            };
-            let (closed, action) = if weld {
-                let dialog = std::cell::RefCell::new(&mut d);
-                host.with_diagram(
-                    ui,
-                    |ui| body(ui, &mut dialog.borrow_mut()),
-                    (crate::weld_panel::diagram_height(&t), |ui: &mut egui::Ui| {
-                        if let Kind::Weld(state) = &dialog.borrow().kind {
-                            symbol_clicked = crate::weld_panel::diagram(ui, &state.panel, &t);
-                        }
-                    }),
-                )
-            } else {
-                host.show(ui, manager.then_some(&mut collapsed), |ui| body(ui, &mut d))
-            };
-            if symbol_clicked {
-                crate::dialogs_weld::event(app, &mut d, crate::weld_panel::WeldPanelEvent::DefineSymbol);
-            }
-            if let Some(size) = &sized
-                && !collapsed
-            {
-                resize = size.edges(ui, side, host.panel.last_body_scrollbar(ui.ctx()));
-            }
-            d.reset_scroll = false;
-            d.collapsed = collapsed;
-            cancel |= closed;
-            if app.issue_report.draft.is_none() {
-                match action {
-                    crate::ui_kit::Action::Ok => {
-                        ok = true;
-                        apply_again = false;
+                let mut symbol_clicked = false;
+                let mut body = |ui: &mut egui::Ui, d: &mut Dialog| {
+                    d.sync_fillet_chain(&app.session);
+                    d.sync_input_chains(&app.session);
+                    let (accepted, fields) = crate::ui_kit::value_fields(ctx, || dense::rows(app, ctx, d, ui));
+                    enter |= accepted;
+                    value_fields = fields;
+                    d.sync_fillet_chain(&app.session);
+                    d.sync_input_chains(&app.session);
+                    if cell_enter {
+                        ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
                     }
-                    crate::ui_kit::Action::Cancel => {
-                        if (!app.esc_handled && escape_routed_here) || !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-                            cancel = true;
-                        }
-                    }
-                    crate::ui_kit::Action::Apply => {
-                        ok = true;
-                        apply_again = true;
-                        // The click leaves the Apply button holding the keyboard, and Enter only
-                        // runs OK with nothing focused: hand it back so the next Enter or Done
-                        // after Apply ends the run (#6940).
-                        if let Some(id) = ctx.memory(|m| m.focused()) {
-                            ctx.memory_mut(|m| m.surrender_focus(id));
-                        }
-                    }
-                    crate::ui_kit::Action::None => {}
+                    let text = app.applying.as_ref().map(|job| {
+                        let seconds = ((crate::now_ms() - job.started) / 1000.0).floor().max(0.0);
+                        tr!("dialog.computing", seconds = &format!("{seconds:.0}"))
+                    });
+                    crate::ui_kit::ComputeStatus { text, busy: app.applying.is_some() || app.preview.busy, applying: app.applying.is_some() }
+                };
+                let (closed, action) = if weld {
+                    let dialog = std::cell::RefCell::new(&mut d);
+                    host.with_diagram(
+                        ui,
+                        |ui| body(ui, &mut dialog.borrow_mut()),
+                        (crate::weld_panel::diagram_height(&t), |ui: &mut egui::Ui| {
+                            if let Kind::Weld(state) = &dialog.borrow().kind {
+                                symbol_clicked = crate::weld_panel::diagram(ui, &state.panel, &t);
+                            }
+                        }),
+                    )
+                } else {
+                    host.show(ui, manager.then_some(&mut collapsed), |ui| body(ui, &mut d))
+                };
+                if symbol_clicked {
+                    crate::dialogs_weld::event(app, &mut d, crate::weld_panel::WeldPanelEvent::DefineSymbol);
                 }
-            }
-        });
+                if let Some(size) = &sized
+                    && !collapsed
+                {
+                    resize = size.edges(ui, side, host.panel.last_body_scrollbar(ui.ctx()));
+                }
+                d.reset_scroll = false;
+                d.collapsed = collapsed;
+                cancel |= closed;
+                if app.issue_report.draft.is_none() {
+                    match action {
+                        crate::ui_kit::Action::Ok => {
+                            ok = true;
+                            apply_again = false;
+                        }
+                        crate::ui_kit::Action::Cancel => {
+                            if (!app.esc_handled && escape_routed_here) || !ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                                cancel = true;
+                            }
+                        }
+                        crate::ui_kit::Action::Apply => {
+                            ok = true;
+                            apply_again = true;
+                            // The click leaves the Apply button holding the keyboard, and Enter only
+                            // runs OK with nothing focused: hand it back so the next Enter or Done
+                            // after Apply ends the run (#6940).
+                            if let Some(id) = ctx.memory(|m| m.focused()) {
+                                ctx.memory_mut(|m| m.surrender_focus(id));
+                            }
+                        }
+                        crate::ui_kit::Action::None => {}
+                    }
+                }
+            })
+        };
         if let Some(size) = &sized {
             size.apply(ctx, resize, host.panel.width, host.panel.last_body_height(ctx), vp);
         }
