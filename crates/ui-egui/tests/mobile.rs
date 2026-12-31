@@ -486,3 +486,37 @@ fn a_text_field_asks_for_the_keyboard_and_the_sketch_says_it_is_free() {
     h.frames(20);
     assert!(handle_at("mobile:sketch_status").is_some());
 }
+
+#[test]
+fn a_swipe_scrolls_the_model_tree_and_history() {
+    let mut h = phone();
+    for i in 0..40 {
+        h.app.run("solid.box", json!({"length": "5", "width": "5", "height": "5", "center": [i * 10, 0, 0]})).unwrap();
+    }
+    h.frames(30);
+    tap(&mut h, handle_at("mobile:tab:left").expect("left tab"));
+    h.frames(30);
+    let order = |h: &Harness| h.app.session.model.state().bodies.iter().map(|b| b.name.clone()).collect::<Vec<_>>();
+    let rows = || {
+        let mut rows = solidcraft_ui_registry::handles("browser:");
+        rows.extend(solidcraft_ui_registry::handles("timeline"));
+        rows.sort_by(|a, b| a.0.cmp(&b.0));
+        rows
+    };
+    let before = (order(&h), rows());
+    // Up over the upper list, then over the lower one, as a finger does it.
+    for start in [0.45, 0.85] {
+        let screen = h.ctx.content_rect();
+        let from = pos2(100.0, screen.height() * start);
+        h.frame_with(finger(egui::TouchPhase::Start, from));
+        for step in 1..=10 {
+            h.frame_with(finger(egui::TouchPhase::Move, from - vec2(0.0, 20.0 * step as f32)));
+        }
+        h.frame_with(finger(egui::TouchPhase::End, from - vec2(0.0, 200.0)));
+        h.frames(30);
+    }
+    let after = (order(&h), rows());
+    assert_eq!(before.0, after.0, "a swipe moves no rows");
+    let moved = before.1.iter().filter(|(name, at)| after.1.iter().any(|(n, to)| n == name && to.y < at.y - 50.0)).count();
+    assert!(moved > 0, "nothing scrolled: {:?} {:?}", before.1, after.1);
+}
