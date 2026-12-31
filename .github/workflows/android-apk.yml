@@ -61,9 +61,11 @@ jobs:
           # workspace crates count as up to date.
           CARGO_UNSTABLE_CHECKSUM_FRESHNESS: "true"
           # Says in the log why anything cached was built again.
-          CARGO_LOG: "cargo::core::compiler::fingerprint=info"
+          CARGO_LOG: "cargo::compiler::fingerprint=info,cargo::core::compiler::fingerprint=info"
           RUSTFLAGS: "-Zhas-thread-local=yes -Ztls-model=global-dynamic"
         run: |
+          # When the standard library's source says it was last written.
+          ls -l --time-style=full-iso "$(rustc --print sysroot)/lib/rustlib/src/rust/library/compiler-builtins/compiler-builtins/build.rs"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
           # cargo-apk2 compiles apps/solidcraft-android/kotlin with the runner's Kotlin.
           export KOTLIN_HOME="${KOTLIN_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v kotlinc)")")")}"
