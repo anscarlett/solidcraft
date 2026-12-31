@@ -420,8 +420,15 @@ fn a_selected_body_is_moved_from_the_widget_over_it() {
     let button = |name: &str| handle_at(&format!("mobile:manipulate:{name}")).unwrap_or_else(|| panic!("{name}"));
     tap(&mut h, button("rotate"));
     h.frames(5);
-    tap(&mut h, button("move"));
+    let pressed = button("move");
+    let over = h.ctx.layer_id_at(pressed);
+    tap(&mut h, pressed);
     h.frames(5);
+    let mode = h.app.dialog.as_ref().and_then(|d| match &d.kind {
+        solidcraft_ui_egui::dialogs::Kind::Move { mode, .. } => Some(*mode),
+        _ => None,
+    });
+    assert_eq!(mode, Some(1), "Move pressed at {pressed:?}, under {over:?}, buttons now {:?}", solidcraft_ui_registry::handles("mobile:manipulate"));
     let centre = |h: &Harness| {
         use solidcraft_engine::geom::MeshGeom as _;
         h.app.session.model.state().body(&body).expect("body").mesh().bounds().center()

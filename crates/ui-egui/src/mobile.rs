@@ -494,7 +494,7 @@ fn manipulate(app: &mut SolveApp, ctx: &egui::Context) {
     // Clear of the arrows and rings, which are around the middle.
     let corner = pos2(at.x - size.x / 2.0, at.y - 110.0 - size.y).clamp(room.min, (room.max - size).max(room.min));
     let mut picked = None;
-    egui::Area::new(Id::unique("sc_mobile_manipulate")).order(egui::Order::Middle).fixed_pos(corner).show(ctx, |ui| {
+    egui::Area::new(Id::unique("sc_mobile_manipulate")).order(egui::Order::Foreground).fixed_pos(corner).show(ctx, |ui| {
         ui.horizontal(|ui| {
             ui.spacing_mut().interact_size = vec2(60.0, TOUCH);
             let button = |ui: &mut egui::Ui, key: &str, label: String, lit: bool| {
