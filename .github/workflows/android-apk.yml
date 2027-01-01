@@ -129,6 +129,11 @@ jobs:
           version="1.$((GITHUB_RUN_NUMBER / 256)).$((GITHUB_RUN_NUMBER % 256))"
           sed -i "s/^version.workspace = true$/version = \"$version\"/" apps/solidcraft-android/Cargo.toml
           grep -qx "version = \"$version\"" apps/solidcraft-android/Cargo.toml
+          # The lock file too, keeping its date: build scripts watch it, and Cargo rewriting it
+          # would rebuild the crates above them.
+          touch -r Cargo.lock "$RUNNER_TEMP/lock-date"
+          sed -i "/^name = \"solidcraft-android\"$/{n;s/.*/version = \"$version\"/}" Cargo.lock
+          touch -r "$RUNNER_TEMP/lock-date" Cargo.lock
           echo "APK_VERSION=$version" >> "$GITHUB_ENV"
           cargo apk2 build -p solidcraft-android --release
 
