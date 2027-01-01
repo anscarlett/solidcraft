@@ -1070,8 +1070,7 @@ impl Rows<'_> {
     fn drop_target(&mut self, id: NodeId, response: &egui::Response, drops: Drops, own: Option<&dyn Fn(&Dragged, Zone) -> bool>) -> Option<Zone> {
         let dragged = egui::DragAndDrop::payload::<Dragged>(self.ui.ctx())?;
         // A finger that lifts is gone the same frame, so its drop is where it was last.
-        let lifted_here =
-            self.ui.input(|i| i.pointer.any_released() && i.pointer.interact_pos().is_some_and(|p| response.interact_rect.contains(p)));
+        let lifted_here = self.ui.input(|i| i.pointer.any_released() && i.pointer.interact_pos().is_some_and(|p| response.interact_rect.contains(p)));
         if dragged.ids.contains(&id) || !(response.contains_pointer() || lifted_here) {
             return None;
         }

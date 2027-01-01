@@ -384,12 +384,16 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     // Open centred over the view (#18309): the field sits at full width in the view's middle,
     // a third of the way down so the results have room under it; the ribbon slot stays empty.
     let view = app.viewport.rect.filter(|r| r.is_finite() && r.is_positive()).unwrap_or(screen);
-    let centred = app.preferences.command_search_centred && (open || progress > 0.0);
+    // On a phone the keyboard comes up over the lower half: the box stays at the top.
+    let phone = app.mobile.on;
+    let centred = app.preferences.command_search_centred && (open || progress > 0.0) && !phone;
     let room = if centred { view.width() } else { screen.width() };
     let width = ui_kit::CommandSearch::width().min((room - t.space_8).max(t.space_24));
     let centre =
         centred.then(|| Rect::from_min_size(pos2(view.center().x - width / 2.0, view.top() + view.height() / 3.0), vec2(width, t.control_height)));
-    let closed = centre.or(ribbon).unwrap_or_else(|| {
+    let top = (phone && (open || progress > 0.0))
+        .then(|| Rect::from_min_size(pos2(screen.center().x - width / 2.0, screen.top() + t.space_8), vec2(width, t.control_height)));
+    let closed = top.or(centre).or(ribbon).unwrap_or_else(|| {
         Rect::from_min_size(
             pos2(
                 fallback.x.clamp(screen.left() + t.space_4, (screen.right() - width - t.space_4).max(screen.left() + t.space_4)),
@@ -400,7 +404,12 @@ pub fn show(app: &mut SolveApp, ctx: &egui::Context) {
     });
     let field_size = egui::lerp(closed.size()..=vec2(width, t.control_height + t.space_12), progress);
     let pos = pos2(closed.right() - field_size.x, closed.top());
-    let height = (screen.bottom() - pos.y - field_size.y - t.space_8).max(t.space_24 * 4.0);
+    let mut height = (screen.bottom() - pos.y - field_size.y - t.space_8).max(t.space_24 * 4.0);
+    if phone {
+        // The results end above the keyboard, which takes more of a wide window than a tall one.
+        let clear = screen.height() * if screen.height() > screen.width() { 0.52 } else { 0.4 };
+        height = height.min((screen.top() + clear - pos.y - field_size.y).max(t.space_24 * 2.0));
+    }
     static SEARCH: std::sync::LazyLock<Result<CommandSearch, crate::ui_intent::IdError>> = std::sync::LazyLock::new(CommandSearch::new);
     let Ok(search) = SEARCH.as_ref() else { return };
     let sink = app.ui_runtime.post();

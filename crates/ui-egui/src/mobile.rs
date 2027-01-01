@@ -33,8 +33,12 @@ const RECENT: usize = 5;
 const DECIDE: f32 = 8.0;
 /// The room a tab keeps along its edge.
 const TAB: f32 = 80.0;
-/// A tab's diameter at the normal size.
-const KNOB: f32 = 44.0;
+/// A tab's size: how far it runs along its edge, and how far it stands out from it.
+const TAB_LONG: f32 = 76.0;
+const TAB_DEEP: f32 = 38.0;
+/// The curve from the edge up into a tab's side, and its rounded inner corners.
+const SHOULDER: f32 = 10.0;
+const ROUND: f32 = 18.0;
 /// The sizes the interface can be, in percent, and how solid the bars can be.
 const SCALES: [u16; 10] = [25, 35, 50, 60, 70, 85, 100, 115, 130, 150];
 const OPACITIES: [f32; 4] = [1.0, 0.75, 0.55, 0.35];
@@ -86,17 +90,70 @@ impl Bar {
     }
 
     /// The tab, flush with its edge.
-    fn tab(self, window: Rect, offset: f32, diameter: f32) -> Rect {
+    fn tab(self, window: Rect, offset: f32) -> Rect {
         let (length, middle, low, high) = self.track(window);
         let at = (middle + offset * length).clamp(low, high);
-        let in_by = diameter / 2.0;
+        let in_by = TAB_DEEP / 2.0;
         let centre = match self {
             Bar::Bottom => pos2(at, window.bottom() - in_by),
             Bar::Top => pos2(at, window.top() + in_by),
             Bar::Left => pos2(window.left() + in_by, at),
             Bar::Right => pos2(window.right() - in_by, at),
         };
-        Rect::from_center_size(centre, Vec2::splat(diameter))
+        let size = match self {
+            Bar::Bottom | Bar::Top => vec2(TAB_LONG, TAB_DEEP),
+            Bar::Left | Bar::Right => vec2(TAB_DEEP, TAB_LONG),
+        };
+        Rect::from_center_size(centre, size)
+    }
+
+    /// A tab's outline, from one end on the edge round to the other: it flares out of the edge
+    /// and is rounded on the side that faces in.
+    fn outline(self, tab: Rect) -> Vec<egui::Pos2> {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        // Along the edge and out from it.
+        let mut points = Vec::new();
+        let mut arc = |centre: (f32, f32), radius: f32, from: f32, to: f32| {
+            for step in 0..=8_u8 {
+                let angle = from + (to - from) * f32::from(step) / 8.0;
+                points.push((centre.0 + radius * angle.cos(), centre.1 + radius * angle.sin()));
+            }
+        };
+        arc((0.0, SHOULDER), SHOULDER, -FRAC_PI_2, 0.0);
+        arc((SHOULDER + ROUND, TAB_DEEP - ROUND), ROUND, PI, FRAC_PI_2);
+        arc((TAB_LONG - SHOULDER - ROUND, TAB_DEEP - ROUND), ROUND, FRAC_PI_2, 0.0);
+        arc((TAB_LONG, SHOULDER), SHOULDER, PI, PI + FRAC_PI_2);
+        points
+            .into_iter()
+            .map(|(along, out)| match self {
+                Bar::Bottom => pos2(tab.left() + along, tab.bottom() - out),
+                Bar::Top => pos2(tab.left() + along, tab.top() + out),
+                Bar::Left => pos2(tab.left() + out, tab.top() + along),
+                Bar::Right => pos2(tab.right() - out, tab.top() + along),
+            })
+            .collect()
+    }
+
+    /// Fill and edge a tab.
+    fn paint(self, painter: &egui::Painter, tab: Rect, fill: Color32, edge: Color32) {
+        let outline = self.outline(tab);
+        // A fan from the middle of the side on the screen's edge, which sees the whole outline.
+        let base = match self {
+            Bar::Bottom => tab.center_bottom(),
+            Bar::Top => tab.center_top(),
+            Bar::Left => tab.left_center(),
+            Bar::Right => tab.right_center(),
+        };
+        let mut mesh = egui::Mesh::default();
+        mesh.colored_vertex(base, fill);
+        for point in &outline {
+            mesh.colored_vertex(*point, fill);
+        }
+        for i in 1..outline.len() as u32 {
+            mesh.add_triangle(0, i, i + 1);
+        }
+        painter.add(mesh);
+        painter.add(egui::Shape::line(outline, egui::Stroke::new(1.0, edge)));
     }
 
     /// What the tab's bar holds, drawn: tools, the model tree, the document menu, looking.
@@ -451,7 +508,7 @@ fn sketch_status(app: &mut SolveApp, ctx: &egui::Context) {
     egui::Area::new(Id::unique("sc_mobile_sketch_status"))
         .order(egui::Order::Middle)
         .pivot(egui::Align2::CENTER_TOP)
-        .fixed_pos(pos2(window.center().x, room.top() + KNOB + t.space_4))
+        .fixed_pos(pos2(window.center().x, room.top() + TAB_DEEP + t.space_4))
         .show(ctx, |ui| {
             let button = egui::Button::new(egui::RichText::new(words).color(ink))
                 .fill(t.overlay)
@@ -724,7 +781,7 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
 fn tab(app: &mut SolveApp, ctx: &egui::Context, window: Rect, index: usize, bar: Bar) -> bool {
     let t = Tokens::get();
     let offset = app.mobile.tabs.get(index).copied().unwrap_or_default();
-    let rect = bar.tab(window, offset, KNOB);
+    let rect = bar.tab(window, offset);
     let mut open = false;
     Container::new(ctx, Surface::Navigation)
         .area(Id::unique(("sc_mobile_tab", bar.name())))
@@ -735,18 +792,16 @@ fn tab(app: &mut SolveApp, ctx: &egui::Context, window: Rect, index: usize, bar:
             ui.set_opacity(app.mobile.opacity());
             let (touch, response) = ui.allocate_exact_size(rect.size(), Sense::click_and_drag());
             crate::scenario::publish_target(&format!("mobile:tab:{}", bar.name()), touch);
-            // Square against the edge, a half circle on the side that faces in.
-            let round = (touch.width() / 2.0) as u8;
-            let mut corners = egui::CornerRadius::ZERO;
-            match bar {
-                Bar::Bottom => (corners.nw, corners.ne) = (round, round),
-                Bar::Top => (corners.sw, corners.se) = (round, round),
-                Bar::Left => (corners.ne, corners.se) = (round, round),
-                Bar::Right => (corners.nw, corners.sw) = (round, round),
-            }
-            let edge = egui::Stroke::new(1.0, ui.visuals().weak_text_color());
-            ui.painter().rect(touch, corners, t.overlay, edge, egui::StrokeKind::Inside);
-            bar.glyph(ui.painter(), touch.center(), touch.width(), ui.visuals().text_color());
+            let fill = if response.is_pointer_button_down_on() { t.hover } else { t.panel };
+            bar.paint(ui.painter(), touch, fill, t.border);
+            // A touch further from the edge than the middle, where the tab is widest.
+            let inward = match bar {
+                Bar::Bottom => vec2(0.0, -2.0),
+                Bar::Top => vec2(0.0, 2.0),
+                Bar::Left => vec2(2.0, 0.0),
+                Bar::Right => vec2(-2.0, 0.0),
+            };
+            bar.glyph(ui.painter(), touch.center() + inward, TAB_DEEP, t.accent);
 
             open = response.clicked();
             // Read while the finger is down: egui has forgotten where it started once it lifts.

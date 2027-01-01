@@ -547,3 +547,14 @@ fn press_and_hold_then_drag_reorders_history() {
     h.frames(10);
     assert_ne!(before, order(&h), "not reordered: {rows:?}");
 }
+
+#[test]
+fn command_search_stays_above_the_keyboard() {
+    let mut h = phone();
+    h.call("ui.palette", json!({}));
+    h.frames(30);
+    let popup = solidcraft_ui_registry::rect_of("ribbon:search_popup").expect("the search box");
+    let window = h.ctx.content_rect();
+    assert!(popup.top() < window.top() + window.height() * 0.15, "not at the top: {popup:?}");
+    assert!(popup.bottom() <= window.top() + window.height() * 0.53, "under the keyboard: {popup:?}");
+}
