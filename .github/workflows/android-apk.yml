@@ -38,7 +38,10 @@ jobs:
         run: cargo install cargo-apk2 --version 1.7.0 --locked
 
       - name: Add the standard library's source, to rebuild it
-        run: rustup component add rust-src
+        # Dated now, as installed, it would look changed and every Android crate would build again.
+        run: |
+          rustup component add rust-src
+          find "$(rustc --print sysroot)/lib/rustlib/src" -exec touch -h -d 2020-01-01 {} +
 
       - name: Add swap
         run: |
@@ -60,12 +63,8 @@ jobs:
           # A fresh checkout gives every file a new time: compare contents, so the cached
           # workspace crates count as up to date.
           CARGO_UNSTABLE_CHECKSUM_FRESHNESS: "true"
-          # Says in the log why anything cached was built again.
-          CARGO_LOG: "cargo::compiler::fingerprint=info,cargo::core::compiler::fingerprint=info"
           RUSTFLAGS: "-Zhas-thread-local=yes -Ztls-model=global-dynamic"
         run: |
-          # When the standard library's source says it was last written.
-          ls -l --time-style=full-iso "$(rustc --print sysroot)/lib/rustlib/src/rust/library/compiler-builtins/compiler-builtins/build.rs"
           export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
           # cargo-apk2 compiles apps/solidcraft-android/kotlin with the runner's Kotlin.
           export KOTLIN_HOME="${KOTLIN_HOME:-$(dirname "$(dirname "$(readlink -f "$(command -v kotlinc)")")")}"
