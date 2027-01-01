@@ -7,16 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the APK as a GitHub release, for Obtainium
+        description: Release the APK to the private releases repository, for Obtainium
         type: boolean
         default: false
 
 jobs:
   apk:
     runs-on: ubuntu-latest
-    permissions:
-      # For the release step alone: checkout keeps no credentials.
-      contents: write
     env:
       # Test builds trade some speed in the app for a shorter wait: no LTO.
       CARGO_PROFILE_RELEASE_LTO: "off"
@@ -156,14 +153,22 @@ jobs:
           path: target/release/apk/solidcraft.apk
           if-no-files-found: error
 
-      # The tag is the APK's own version name, so Obtainium can tell what is installed.
+      # To a private repository only: LICENSE-BRAND keeps a modified build under the SolidCraft
+      # name from being handed to others. The tag is the APK's version name, for Obtainium.
       - name: Publish the release
         if: inputs.publish
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          RELEASE_REPO: ${{ vars.RELEASE_REPO }}
         run: |
-          upstream="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          if [ -z "$GH_TOKEN" ] || [ -z "$RELEASE_REPO" ]; then
+            echo "::error::Set the RELEASE_TOKEN secret and the RELEASE_REPO variable (owner/name)."
+            exit 1
+          fi
+          if [ "$(gh api "repos/$RELEASE_REPO" --jq .private)" != "true" ]; then
+            echo "::error::$RELEASE_REPO is not private, so nothing was published."
+            exit 1
+          fi
           cp target/release/apk/solidcraft.apk "solidcraft-$APK_VERSION.apk"
-          gh release create "$APK_VERSION" "solidcraft-$APK_VERSION.apk" --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "Android $APK_VERSION" \
-            --notes "Unofficial test build of SolidCraft $upstream for Android."
+          gh release create "$APK_VERSION" "solidcraft-$APK_VERSION.apk" --repo "$RELEASE_REPO" \
+            --title "Android $APK_VERSION" --notes "Personal test build from $GITHUB_REPOSITORY@$GITHUB_SHA."
