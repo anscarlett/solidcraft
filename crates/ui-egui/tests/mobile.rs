@@ -582,7 +582,8 @@ fn the_view_cube_picks_views_and_a_long_press_locks_the_view() {
         h.frames(5);
     };
     let swipe = |h: &mut Harness| {
-        let from = h.ctx.content_rect().center();
+        // Over empty space, clear of the body.
+        let from = h.ctx.content_rect().center() + vec2(-80.0, 160.0);
         h.frame_with(finger(egui::TouchPhase::Start, from));
         for step in 1..=10 {
             h.frame_with(finger(egui::TouchPhase::Move, from + vec2(8.0, -10.0) * step as f32));
@@ -590,6 +591,9 @@ fn the_view_cube_picks_views_and_a_long_press_locks_the_view() {
         h.frame_with(finger(egui::TouchPhase::End, from + vec2(80.0, -100.0)));
         h.frames(60);
     };
+    let before = seen(&h);
+    swipe(&mut h);
+    assert!(turned(&h, before), "a swipe doesn't turn the view");
     hold(&mut h);
     let before = seen(&h);
     swipe(&mut h);
