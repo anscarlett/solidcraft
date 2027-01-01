@@ -563,6 +563,8 @@ fn command_search_stays_above_the_keyboard() {
 fn the_view_cube_picks_views_and_a_long_press_locks_the_view() {
     let mut h = phone();
     h.app.run("solid.box", json!({"length": "10", "width": "10", "height": "10"})).unwrap();
+    // As the Android app sets it: one finger turns the view.
+    h.app.preferences.touchscreen_navigation = true;
     h.frames(30);
     let cube = || handle_at("mobile:view:cube").expect("the view cube");
     let seen = |h: &Harness| -> [f64; 3] { h.app.cam.back().into() };
