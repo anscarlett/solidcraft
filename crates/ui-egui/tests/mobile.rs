@@ -565,13 +565,13 @@ fn the_view_cube_picks_views_and_a_long_press_locks_the_view() {
     h.app.run("solid.box", json!({"length": "10", "width": "10", "height": "10"})).unwrap();
     h.frames(30);
     let cube = || handle_at("mobile:view:cube").expect("the view cube");
-    let seen = |h: &Harness| h.app.cam.back();
-    let turned = |a: &Harness, from| (seen(a) - from).len() > 0.05;
+    let seen = |h: &Harness| -> [f64; 3] { h.app.cam.back().into() };
+    let turned = |a: &Harness, from: [f64; 3]| seen(a).iter().zip(from).any(|(now, then)| (now - then).abs() > 0.05);
     tap(&mut h, cube());
     h.frames(3);
     tap(&mut h, handle_at("mobile:view:top").expect("Top in the column"));
     h.frames(60);
-    assert!((seen(&h).z - 1.0).abs() < 1e-3, "not looking down: {:?}", seen(&h));
+    assert!((seen(&h)[2] - 1.0).abs() < 1e-3, "not looking down: {:?}", seen(&h));
 
     // Held: the view is locked, and a swipe over the model leaves it where it is.
     let hold = |h: &mut Harness| {
