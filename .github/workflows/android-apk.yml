@@ -5,10 +5,18 @@ on:
     branches: [android-apk]
     paths-ignore: ['.github/workflows/**']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the APK as a GitHub release, for Obtainium
+        type: boolean
+        default: false
 
 jobs:
   apk:
     runs-on: ubuntu-latest
+    permissions:
+      # For the release step alone: checkout keeps no credentials.
+      contents: write
     env:
       # Test builds trade some speed in the app for a shorter wait: no LTO.
       CARGO_PROFILE_RELEASE_LTO: "off"
@@ -16,6 +24,8 @@ jobs:
       CARGO_BUILD_JOBS: "2"
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # The toolchain is the one rust-toolchain.toml pins.
       - name: Add the Android target
@@ -114,6 +124,12 @@ jobs:
           (while sleep 60; do free -m | awk 'NR>1 {printf "%s used %s of %s MB; ", $1, $3, $2} END {print ""}'; done) &
           monitor=$!
           trap 'kill "$monitor"' EXIT
+          # Android installs an update only with a higher version code, which cargo-apk2 works
+          # out from the crate's version: count this workflow's runs (each part stops at 255).
+          version="1.$((GITHUB_RUN_NUMBER / 256)).$((GITHUB_RUN_NUMBER % 256))"
+          sed -i "s/^version.workspace = true$/version = \"$version\"/" apps/solidcraft-android/Cargo.toml
+          grep -qx "version = \"$version\"" apps/solidcraft-android/Cargo.toml
+          echo "APK_VERSION=$version" >> "$GITHUB_ENV"
           cargo apk2 build -p solidcraft-android --release
 
       - name: Check the library uses native thread-locals
@@ -124,7 +140,7 @@ jobs:
       - name: Report the packaged name and icon
         run: |
           aapt2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
-          info="$("$aapt2" dump badging target/release/apk/solidcraft.apk | grep -E "^(application|launchable-activity)")"
+          info="$("$aapt2" dump badging target/release/apk/solidcraft.apk | grep -E "^(package|application|launchable-activity)")"
           echo "$info"
           echo "::notice title=APK name and icon::${info//$'\n'/%0A}"
 
@@ -134,3 +150,15 @@ jobs:
           archive: false
           path: target/release/apk/solidcraft.apk
           if-no-files-found: error
+
+      # The tag is the APK's own version name, so Obtainium can tell what is installed.
+      - name: Publish the release
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          upstream="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          cp target/release/apk/solidcraft.apk "solidcraft-$APK_VERSION.apk"
+          gh release create "$APK_VERSION" "solidcraft-$APK_VERSION.apk" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Android $APK_VERSION" \
+            --notes "Unofficial test build of SolidCraft $upstream for Android."
