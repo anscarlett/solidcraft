@@ -34,6 +34,47 @@ jobs:
           key: apk-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}
           restore-keys: apk-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
 
+      # A checkout dates every file now, so build scripts that watch files run again and rebuild
+      # all that depends on them. Give a file with the same contents the date it had last run.
+      - name: Keep the dates of unchanged sources
+        run: |
+          python3 -I - <<'PY'
+          import hashlib, os, subprocess, time
+          store = "target/.source-dates"
+          old = {}
+          if os.path.exists(store):
+              for line in open(store):
+                  digest, date, path = line.rstrip("\n").split(" ", 2)
+                  old[path] = (digest, int(date))
+          listed = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")[:-1]
+          names = {}
+          for path in listed:
+              while os.path.dirname(path):
+                  parent = os.path.dirname(path)
+                  names.setdefault(parent, set()).add(os.path.basename(path))
+                  path = parent
+          def contents(path):
+              if path in names:
+                  return "\0".join(sorted(names[path])).encode()
+              if os.path.islink(path):
+                  return os.readlink(path).encode()
+              with open(path, "rb") as file:
+                  return file.read()
+          now, kept = time.time_ns(), 0
+          os.makedirs("target", exist_ok=True)
+          with open(store, "w") as new:
+              for path in [*listed, *names]:
+                  if path not in names and os.path.isdir(path) and not os.path.islink(path):
+                      continue
+                  digest = hashlib.sha256(contents(path)).hexdigest()
+                  same = path in old and old[path][0] == digest
+                  date = old[path][1] if same else now
+                  kept += same
+                  os.utime(path, ns=(date, date), follow_symlinks=False)
+                  new.write(f"{digest} {date} {path}\n")
+          print(f"{kept} unchanged files and folders keep their dates")
+          PY
+
       - name: Install cargo-apk2
         run: cargo install cargo-apk2 --version 1.7.0 --locked
 
