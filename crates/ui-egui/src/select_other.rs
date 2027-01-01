@@ -934,7 +934,7 @@ fn hierarchy_for(app: &SolveApp, sel: &Sel) -> Vec<GroupSeg> {
 // Opening, picking, closing
 // ---------------------------------------------------------------------------------------------
 
-fn projection_now(app: &SolveApp) -> Option<Proj> {
+pub(crate) fn projection_now(app: &SolveApp) -> Option<Proj> {
     app.viewport.rect.map(|r| crate::viewport::projection(app, r))
 }
 
@@ -1195,7 +1195,8 @@ pub fn track_hold(
     // Only a pen holds in a tool: there a finger without a pen is the tool's pointer, and with one
     // it moves the view.
     let free = |app: &SolveApp, by: By| {
-        (app.tool.is_none() || by == By::Pen || (by == By::Mouse && tool_picks(app)))
+        // A phone's finger aims the crosshair in a tool too: that is where precision matters.
+        (app.tool.is_none() || by == By::Pen || (by == By::Mouse && tool_picks(app)) || (by == By::Finger && app.mobile.aims()))
             && app.viewport.context_menu.is_none()
             && !is_open(app)
             && app.dialog.as_ref().is_none_or(|d| d.wants_picks())
@@ -1209,11 +1210,27 @@ pub fn track_hold(
             let held = Held::from_modifiers(ctx.input(|i| i.modifiers));
             app.viewport.select_other.hold = hover.map(|p| (p, now, held, by));
         }
+        // A phone's double tap and drag draws a box, from empty space: on geometry a double
+        // tap keeps what it does.
+        if by == By::Finger
+            && app.tool.is_none()
+            && free(app, by)
+            && let Some(p) = hover.filter(|p| app.mobile.taps_again(now, *p))
+            && crate::viewport::pick(app, proj, p).is_empty()
+        {
+            app.mobile.boxing = true;
+            app.viewport.select_other.hold = None;
+            app.viewport.select_other.armed = Some((p, Held::from_modifiers(ctx.input(|i| i.modifiers)), by, HoldContext::of(app)));
+            app.viewport.select_other.held = true;
+        }
     }
     let mut opened = false;
     if let Some((p0, t0, held, by)) = app.viewport.select_other.hold {
         let slop = if by == By::Mouse { ctx.options(|o| o.input_options.max_click_dist) } else { TOUCH_HOLD_SLOP };
         if !down || navigating || !free(app, by) || hover.is_some_and(|p| p.distance(p0) > slop) {
+            if !down && !navigating && by == By::Finger {
+                app.mobile.tapped(now, p0);
+            }
             app.viewport.select_other.hold = None;
         } else if now - t0 >= HOLD_SECS {
             app.viewport.select_other.hold = None;
@@ -1244,7 +1261,21 @@ pub fn track_hold(
             app.viewport.select_other.armed = None;
             app.viewport.select_other.area = false;
             area = false;
+            app.mobile.aim = None;
             // The cancelled press stays consumed until it lifts, so a new tool cannot click it.
+        } else if by == By::Finger && app.mobile.aims() {
+            if down {
+                if let Some(finger) = hover {
+                    app.mobile.aim = Some(crate::mobile::aim_from(finger));
+                }
+                ctx.request_repaint();
+            } else {
+                app.viewport.select_other.armed = None;
+                if let Some(at) = app.mobile.aim.take() {
+                    crate::mobile::tap_at(app, at);
+                    ctx.request_repaint();
+                }
+            }
         } else {
             let moved = hover.is_some_and(|p| p.distance(p0) > TOUCH_HOLD_SLOP);
             if !area && moved {
@@ -1252,7 +1283,10 @@ pub fn track_hold(
             }
             area |= moved;
             app.viewport.select_other.area = area;
-            if !down && !area && app.tool.is_some() {
+            if !down && !area && app.mobile.boxing {
+                crate::mobile::tap_at(app, p0);
+                app.viewport.select_other.armed = None;
+            } else if !down && !area && app.tool.is_some() {
                 // The list doesn't open over a running tool: the lift is the tool's click, as a
                 // tap there would be.
                 crate::tools::on_click(app, proj, p0, held.shift);
@@ -1262,6 +1296,8 @@ pub fn track_hold(
         }
     }
     if !down {
+        app.mobile.boxing = false;
+        app.mobile.aim = None;
         let s = &mut app.viewport.select_other;
         (s.held, s.armed, s.area, s.held_spline_point) = (false, None, false, false);
     }

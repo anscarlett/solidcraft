@@ -145,6 +145,8 @@ pub struct Tool {
     /// held parallel and perpendicular with only the bottom one horizontal. Set with the tool's own
     /// Fixed/Can turn switch; a rectangle tool starts at the choice last made.
     pub rotatable: bool,
+    /// A rectangle that can turn has a box for its angle (the phone interface).
+    pub angle_box: bool,
     /// The degree Control Point Spline draws at (#12323): the Degree row of the sketch palette's
     /// Feature Options, 3 (a cubic) unless changed there.
     pub spline_degree: u8,
@@ -228,6 +230,7 @@ impl Tool {
             classic: false,
             arc_modes: false,
             rotatable: crate::sketch_dims::last_rectangle_rotatable(),
+            angle_box: false,
             spline_degree: 3,
             dimension_orientation: Default::default(),
             radial: None,
@@ -2123,10 +2126,11 @@ pub fn preview(app: &SolveApp, t: &Tool, painter: &egui::Painter, proj: &Proj) {
             line(*last, h);
         }
         ("sketch.rectangle.two_point", [a]) => {
-            let (b, c) = (Vec2::new(h.x, a.y), Vec2::new(a.x, h.y));
+            let turned = turned_about(*a, crate::sketch_dims::rectangle_angle(app, t));
+            let (b, c) = (turned(Vec2::new(h.x, a.y)), turned(Vec2::new(a.x, h.y)));
             line(*a, b);
-            line(b, h);
-            line(h, c);
+            line(b, turned(h));
+            line(turned(h), c);
             line(c, *a);
         }
         ("sketch.rectangle.rounded", [a]) => {
@@ -2157,7 +2161,8 @@ pub fn preview(app: &SolveApp, t: &Tool, painter: &egui::Painter, proj: &Proj) {
         ("sketch.rectangle.center", [c]) => {
             let d = h - *c;
             let k =
-                [Vec2::new(c.x - d.x, c.y - d.y), Vec2::new(c.x + d.x, c.y - d.y), Vec2::new(c.x + d.x, c.y + d.y), Vec2::new(c.x - d.x, c.y + d.y)];
+                [Vec2::new(c.x - d.x, c.y - d.y), Vec2::new(c.x + d.x, c.y - d.y), Vec2::new(c.x + d.x, c.y + d.y), Vec2::new(c.x - d.x, c.y + d.y)]
+                    .map(turned_about(*c, crate::sketch_dims::rectangle_angle(app, t)));
             for i in 0..4 {
                 line(k[i], k[(i + 1) % 4]);
             }
@@ -2168,6 +2173,15 @@ pub fn preview(app: &SolveApp, t: &Tool, painter: &egui::Painter, proj: &Proj) {
             line(*b, h);
         }
         _ => {}
+    }
+}
+
+/// Turn a point about `anchor` by `angle`, if there is one.
+fn turned_about(anchor: Vec2, angle: Option<f64>) -> impl Fn(Vec2) -> Vec2 {
+    move |p| {
+        let Some(angle) = angle else { return p };
+        let (from, turn) = (p - anchor, Vec2::from_angle(angle));
+        anchor + Vec2::new(from.x * turn.x - from.y * turn.y, from.x * turn.y + from.y * turn.x)
     }
 }
 

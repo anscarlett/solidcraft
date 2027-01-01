@@ -2204,7 +2204,7 @@ fn theme_action(app: &mut SolveApp, ui: &mut egui::Ui, action: Option<&str>, act
             let text = solidcraft_engine::io::vfs::read_to_string(&path, crate::theme_files::MAX_BYTES).map_err(|e| e.to_string());
             import_theme_text(app, text);
         }),
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         Some("paste") => {
             let text = arboard::Clipboard::new().and_then(|mut c| c.get_text()).unwrap_or_default();
             if looks_like_theme(&text) {
@@ -2492,7 +2492,16 @@ pub fn apply(app: &mut SolveApp, ctx: &egui::Context) {
         ui_kit::prefs_appearance::zoom_shortcuts(ctx, &mut app.preferences.ui_scale);
     }
     // After a drag ends, as scaling under a held slider would move it.
-    ui_kit::prefs_appearance::apply_ui_scale(ctx, app.preferences.ui_scale);
+    if app.mobile.on {
+        // A phone's interface has its own size, which goes further down than the desktop's. As
+        // there, not while a finger is down.
+        let zoom = app.mobile.zoom();
+        if !ctx.input(|i| i.pointer.any_down()) && (ctx.zoom_factor() - zoom).abs() > 1e-3 {
+            ctx.set_zoom_factor(zoom);
+        }
+    } else {
+        ui_kit::prefs_appearance::apply_ui_scale(ctx, app.preferences.ui_scale);
+    }
 }
 
 /// The user's analysis policy applies immediately to every open design, without document edits.

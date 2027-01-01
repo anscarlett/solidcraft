@@ -2491,10 +2491,24 @@ fn edit_box(app: &mut SolveApp, ctx: &egui::Context) {
         kept_in_usable(opens + moved(ctx), size, drawable, usable)
     };
     note_shown(ctx);
+    // A phone's box and pad stay put while the value moves the dimension under them.
+    let (anchor, pivot) = if let Some(at) = app.mobile.pad_at.filter(|_| app.mobile.on) {
+        (at, egui::Align2::LEFT_TOP)
+    } else if app.mobile.on {
+        let screen = ctx.content_rect();
+        let key = egui::Id::unique(("sc_dim_dock", e.opened));
+        let lower = anchor.y > screen.center().y;
+        crate::mobile::dock(app.mobile.pad_room(screen), ctx.data_mut(|data| *data.get_temp_mut_or_insert_with(key, || lower)))
+    } else {
+        (anchor, egui::Align2::LEFT_TOP)
+    };
     // Background: under Preferences and Report a bug (#9016), like canvas value boxes.
-    Container::new(ctx, Surface::Canvas).area(egui::Id::unique("sc_dim_edit_area")).fixed_pos(anchor).order(egui::Order::Background).show(
-        ctx,
-        |ui| {
+    Container::new(ctx, Surface::Canvas)
+        .area(egui::Id::unique("sc_dim_edit_area"))
+        .pivot(pivot)
+        .fixed_pos(anchor)
+        .order(if app.mobile.on { egui::Order::Foreground } else { egui::Order::Background })
+        .show(ctx, |ui| {
             let frame = Container::popup_frame(ui.style()).fill(Tokens::get().dialog_body).inner_margin(Tokens::get().space_4);
             Container::show_backing(ui, frame, |ui| {
                 crate::ui_kit::scope(ui, |ui| {
@@ -2631,8 +2645,7 @@ fn edit_box(app: &mut SolveApp, ctx: &egui::Context) {
                     }
                 });
             });
-        },
-    );
+        });
     e.shown = Some(anchor);
     settle(app, e, done, escaped);
 }
@@ -2660,14 +2673,17 @@ fn pad_shown() -> bool {
 /// keyboard. The key tapped, and whether a press landed on the pad (the field keeps the keyboard).
 fn number_pad(app: &mut SolveApp, ui: &mut egui::Ui, e: &mut Edit, id: egui::Id) -> (Option<crate::ui_kit::PadKey>, bool) {
     use crate::input_sources::Source;
-    let by_hand = matches!(app.pointers.latest(), Some((Source::Touch | Source::Pen, _)));
+    let by_hand = app.mobile.on || matches!(app.pointers.latest(), Some((Source::Touch | Source::Pen, _)));
     // A sheet's text is words, not a value.
     if e.sheet.is_some() || !by_hand || PAD_OFF.get() == e.opened {
         PAD_AT.set(None);
         return (None, false);
     }
     ui.ctx().output_mut(|o| o.ime = None);
-    let (key, rect) = crate::ui_kit::number_pad(ui);
+    let (key, mut rect) = crate::ui_kit::number_pad(ui);
+    if app.mobile.on {
+        rect = rect.union(crate::mobile::pad_extras(app, ui));
+    }
     PAD_AT.set(Some((e.opened, rect)));
     // From the press to its release: the field gives up the keyboard when the press lands.
     let on_pad = ui.input(|i| {

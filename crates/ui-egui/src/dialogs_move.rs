@@ -103,7 +103,7 @@ pub fn type_row(app: &SolveApp, d: &mut Dialog, host: &mut impl ToolBody) {
 }
 
 /// Change the Move Type to `m`, keeping the move made so far.
-fn switch_type(app: &SolveApp, d: &mut Dialog, m: usize) {
+pub(crate) fn switch_type(app: &SolveApp, d: &mut Dialog, m: usize) {
     // Free Move without a turn is a translation, as Translate is: its X, Y and Z go on as typed,
     // so a parameter they name still drives the move. Folded into `chain` they would be numbers.
     let carried = if m == TRANSLATE { unturned_free_translation(app, d) } else { None };
@@ -1642,6 +1642,8 @@ pub fn triad(app: &SolveApp, d: &Dialog) -> Option<gizmo::Triad> {
             };
             Some(gizmo::Triad { center: base + world_t, translate, rotate, frame: j.frame, axes, rings })
         }
+        // A phone draws its own axes and protractors over the selection (`mobile_axes`).
+        MoveConstraint::Free if app.mobile.on => None,
         MoveConstraint::Free => {
             let t = Vec3::new(len(app, x).unwrap_or(0.0), len(app, y).unwrap_or(0.0), len(app, z).unwrap_or(0.0));
             let on_body = if kept_turn(d) { moved_centre(app, d) } else { None };

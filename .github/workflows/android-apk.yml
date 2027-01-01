@@ -2,13 +2,21 @@ name: Android APK
 
 on:
   push:
-    branches: [android-apk]
+    branches: [main]
     paths-ignore: ['.github/workflows/**']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the APK as a GitHub release, for Obtainium
+        type: boolean
+        default: false
 
 jobs:
   apk:
     runs-on: ubuntu-latest
+    permissions:
+      # For the release step alone: checkout keeps no credentials.
+      contents: write
     env:
       # Test builds trade some speed in the app for a shorter wait: no LTO.
       CARGO_PROFILE_RELEASE_LTO: "off"
@@ -16,21 +24,75 @@ jobs:
       CARGO_BUILD_JOBS: "2"
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       # The toolchain is the one rust-toolchain.toml pins.
       - name: Add the Android target
         run: rustup target add aarch64-linux-android
 
-      # Keeps compiled dependencies between runs; the workspace's own crates are still rebuilt.
-      - uses: Swatinem/rust-cache@v2.9.2
+      # Keeps everything compiled between runs, as it is. Not rust-cache: it prunes what
+      # `cargo metadata` doesn't list, the rebuilt standard library among it, and then every
+      # crate builds again. Each run saves its own copy and the next restores the newest;
+      # a new Cargo.lock starts afresh, so `target` doesn't grow without end.
+      - uses: actions/cache@v6
         with:
-          cache-on-failure: true
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: apk-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-${{ github.run_id }}
+          restore-keys: apk-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}-
+
+      # A checkout dates every file now, so build scripts that watch files run again and rebuild
+      # all that depends on them. Give a file with the same contents the date it had last run.
+      - name: Keep the dates of unchanged sources
+        run: |
+          python3 -I - <<'PY'
+          import hashlib, os, subprocess, time
+          store = "target/.source-dates"
+          old = {}
+          if os.path.exists(store):
+              for line in open(store):
+                  digest, date, path = line.rstrip("\n").split(" ", 2)
+                  old[path] = (digest, int(date))
+          listed = subprocess.check_output(["git", "ls-files", "-z"]).decode().split("\0")[:-1]
+          names = {}
+          for path in listed:
+              while os.path.dirname(path):
+                  parent = os.path.dirname(path)
+                  names.setdefault(parent, set()).add(os.path.basename(path))
+                  path = parent
+          def contents(path):
+              if path in names:
+                  return "\0".join(sorted(names[path])).encode()
+              if os.path.islink(path):
+                  return os.readlink(path).encode()
+              with open(path, "rb") as file:
+                  return file.read()
+          now, kept = time.time_ns(), 0
+          os.makedirs("target", exist_ok=True)
+          with open(store, "w") as new:
+              for path in [*listed, *names]:
+                  if path not in names and os.path.isdir(path) and not os.path.islink(path):
+                      continue
+                  digest = hashlib.sha256(contents(path)).hexdigest()
+                  same = path in old and old[path][0] == digest
+                  date = old[path][1] if same else now
+                  kept += same
+                  os.utime(path, ns=(date, date), follow_symlinks=False)
+                  new.write(f"{digest} {date} {path}\n")
+          print(f"{kept} unchanged files and folders keep their dates")
+          PY
 
       - name: Install cargo-apk2
         run: cargo install cargo-apk2 --version 1.7.0 --locked
 
       - name: Add the standard library's source, to rebuild it
-        run: rustup component add rust-src
+        # Dated now, as installed, it would look changed and every Android crate would build again.
+        run: |
+          rustup component add rust-src
+          find "$(rustc --print sysroot)/lib/rustlib/src" -exec touch -h -d 2020-01-01 {} +
 
       - name: Add swap
         run: |
@@ -49,6 +111,9 @@ jobs:
         env:
           RUSTC_BOOTSTRAP: "1"
           CARGO_UNSTABLE_BUILD_STD: "std,panic_unwind"
+          # A fresh checkout gives every file a new time: compare contents, so the cached
+          # workspace crates count as up to date.
+          CARGO_UNSTABLE_CHECKSUM_FRESHNESS: "true"
           RUSTFLAGS: "-Zhas-thread-local=yes -Ztls-model=global-dynamic"
         run: |
           export ANDROID_NDK_ROOT="$ANDROID_NDK_LATEST_HOME"
@@ -59,6 +124,17 @@ jobs:
           (while sleep 60; do free -m | awk 'NR>1 {printf "%s used %s of %s MB; ", $1, $3, $2} END {print ""}'; done) &
           monitor=$!
           trap 'kill "$monitor"' EXIT
+          # Android installs an update only with a higher version code, which cargo-apk2 works
+          # out from the crate's version: count this workflow's runs (each part stops at 255).
+          version="1.$((GITHUB_RUN_NUMBER / 256)).$((GITHUB_RUN_NUMBER % 256))"
+          sed -i "s/^version.workspace = true$/version = \"$version\"/" apps/solidcraft-android/Cargo.toml
+          grep -qx "version = \"$version\"" apps/solidcraft-android/Cargo.toml
+          # The lock file too, keeping its date: build scripts watch it, and Cargo rewriting it
+          # would rebuild the crates above them.
+          touch -r Cargo.lock "$RUNNER_TEMP/lock-date"
+          sed -i "/^name = \"solidcraft-android\"$/{n;s/.*/version = \"$version\"/}" Cargo.lock
+          touch -r "$RUNNER_TEMP/lock-date" Cargo.lock
+          echo "APK_VERSION=$version" >> "$GITHUB_ENV"
           cargo apk2 build -p solidcraft-android --release
 
       - name: Check the library uses native thread-locals
@@ -69,7 +145,7 @@ jobs:
       - name: Report the packaged name and icon
         run: |
           aapt2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)"
-          info="$("$aapt2" dump badging target/release/apk/solidcraft.apk | grep -E "^(application|launchable-activity)")"
+          info="$("$aapt2" dump badging target/release/apk/solidcraft.apk | grep -E "^(package|application|launchable-activity)")"
           echo "$info"
           echo "::notice title=APK name and icon::${info//$'\n'/%0A}"
 
@@ -79,3 +155,15 @@ jobs:
           archive: false
           path: target/release/apk/solidcraft.apk
           if-no-files-found: error
+
+      # The tag is the APK's own version name, so Obtainium can tell what is installed.
+      - name: Publish the release
+        if: inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          upstream="$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)"
+          cp target/release/apk/solidcraft.apk "solidcraft-$APK_VERSION.apk"
+          gh release create "$APK_VERSION" "solidcraft-$APK_VERSION.apk" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Android $APK_VERSION" \
+            --notes "Unofficial test build of SolidCraft $upstream for Android."

@@ -4958,6 +4958,8 @@ pub(crate) fn build_sketch_scene(app: &SolveApp, proj: &Proj) -> GpuScene {
             let haloed = (app.preferences.sketch_halo && !active && !faded && col != colors::SKETCH_PROJECTED && col != colors::SKETCH_LOST)
                 || (app.preferences.dimension_rim && !faded && col == colors::SKETCH_FIXED)
                 || (!conflicting && !faded && col != colors::SKETCH_LOST && host.is_some_and(|body| blends_into(sketch_color(&tk, col), body)));
+            // On a phone green says "fully constrained", against blue for free.
+            let col = if app.mobile.on && active && col == colors::SKETCH_FIXED { colors::SKETCH_LOCKED } else { col };
             let colour = if conflicting { c4(tk.sketch_conflict) } else { sketch_color(&tk, col) };
             // Lost projections and constraint conflicts keep their diagnostic colour while another sketch is edited.
             let colour = if faded && !conflicting && col != colors::SKETCH_LOST { faded_colour(colour) } else { colour };
@@ -11128,7 +11130,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         crate::occurrence_rotate::end(app);
     }
     let input =
-        if flat { crate::dialogs_sheet::navigate(app, ui, rect, &resp) } else { crate::navigation::handle(app, ui, rect, &resp, NavCaps::MODEL) };
+        if flat { crate::dialogs_sheet::navigate(app, ui, rect, &resp) } else { crate::navigation::handle(app, ui, rect, &resp, model_caps(app)) };
     // The face under a still pointer keeps its highlight while the view moves under it
     // (#2130); a mouse drag owns the pointer instead, and its hover goes off.
     let hover_frozen = crate::navigation::hover_is_frozen(&input, app);
@@ -11259,6 +11261,8 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
             // A part dragged in from the parts library lands in the design, not on a face.
             && !design_dragged
     });
+    // The highlight follows a phone's crosshair, not the finger below it.
+    let picked = picked.map(|p| app.mobile.aim.unwrap_or(p));
     let hits = picked
         .map(|p| {
             if primary_down || swatch_released || resp.clicked() || resp.secondary_clicked() {
@@ -11838,7 +11842,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
     if let Some(p) = hover.filter(|_| inside && !finger_double_tap) {
         let pen_select = resp.clicked_by(egui::PointerButton::Primary) && crate::pencil::is_pen_release(app.pen_release, p);
         if app.tool.is_some() && !freehand {
-            crate::tools::on_hover(app, &proj, p, mods.shift);
+            crate::tools::on_hover(app, &proj, app.mobile.aim.unwrap_or(p), mods.shift);
         }
         // Trim also trims by press and drag across the pieces to remove (its own release handling,
         // so not a click that moved on the way below).
@@ -12015,7 +12019,11 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
                         }
                         // Clicking again on the same spot selects the next thing under it (not
                         // the second click of a double-click, which has its own actions).
-                        None if !pen_select && !add && !resp.double_clicked() && crate::select_other::cycle_click(app, &proj, p) => {}
+                        None if !pen_select
+                            && !add
+                            && !app.mobile.on
+                            && !resp.double_clicked()
+                            && crate::select_other::cycle_click(app, &proj, p) => {}
                         None => {
                             // Clicking empty space clears the selection, and the woken centre
                             // sleeps with it (#16346): the cross in the ring must not outlive
@@ -12033,8 +12041,8 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
                                 }
                                 picked => picked,
                             };
-                            // A pen tap on geometry toggles it. A tap on empty space clears.
-                            let (add, allow_toggle) = if pen_select { (picked.is_some(), true) } else { (add, allow_toggle) };
+                            // A pen tap, or a phone's, on geometry toggles it. A tap on empty space clears.
+                            let (add, allow_toggle) = if pen_select || app.mobile.on { (picked.is_some(), true) } else { (add, allow_toggle) };
                             // Not the first click of a double-click on a shown dimension's value.
                             if picked.is_none() && !add && !crate::dim_view::model_text_at(p) {
                                 app.viewport.edit_dimensions = None;
@@ -14715,7 +14723,7 @@ fn overlays(app: &SolveApp, painter: &egui::Painter, proj: &Proj) {
         } else if p.link.is_none() && locked.get(i).copied().unwrap_or(false) {
             t.sketch_locked
         } else if det {
-            t.sketch_point
+            if app.mobile.on { t.sketch_locked } else { t.sketch_point }
         } else {
             t.sketch_point_free
         };
@@ -15139,7 +15147,16 @@ fn axis_center(app: &SolveApp, rect: Rect) -> Pos2 {
 /// How far the signed-axis compass is lifted inside its reserved box.
 pub(crate) const AXIS_CENTER_LIFT: f32 = 4.0;
 
+/// The modelling viewport's camera: no turning while a phone's view is locked.
+fn model_caps(app: &SolveApp) -> NavCaps {
+    NavCaps { orbit: !app.mobile.view.locked, ..NavCaps::MODEL }
+}
+
 fn compass_enabled(app: &SolveApp) -> bool {
+    // A phone has its view cube instead.
+    if app.mobile.on {
+        return false;
+    }
     let views = &app.docs.views;
     app.viewport.compass_view.and_then(|id| views.get(id)).unwrap_or_else(|| views.active()).compass
 }

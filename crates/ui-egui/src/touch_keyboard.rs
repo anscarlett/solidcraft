@@ -29,6 +29,9 @@ struct State {
     surrender_before: Option<egui::SurrenderFocusOn>,
 }
 
+/// Frames a phone's pad can be away and come back where it was.
+const PAD_GAP: u8 = 4;
+
 fn state_id() -> egui::Id {
     egui::Id::unique("sc_touch_keyboard")
 }
@@ -39,14 +42,45 @@ pub(crate) fn allow(ctx: &egui::Context, id: egui::Id) {
     ctx.data_mut(|data| data.get_temp_mut_or_default::<State>(state_id()).tapped = Some(id));
 }
 
+fn hide_id() -> egui::Id {
+    egui::Id::unique("sc_touch_keyboard_hide")
+}
+
+/// The pad's Hide key was tapped: it stays away until the field is tapped again.
+pub(crate) fn hide(ctx: &egui::Context) {
+    if let Some(field) = ctx.memory(|memory| memory.focused()) {
+        ctx.data_mut(|data| data.insert_temp(hide_id(), field));
+    }
+}
+
+/// The field a pad's Next key left: the one it lands on has the pad too, without a tap.
+fn next_id() -> egui::Id {
+    egui::Id::unique("sc_touch_keyboard_next")
+}
+
+/// The pad's Next key was tapped.
+pub(crate) fn keep_for_next(ctx: &egui::Context) {
+    if let Some(from) = ctx.memory(|memory| memory.focused()) {
+        ctx.data_mut(|data| data.insert_temp(next_id(), from));
+    }
+}
+
 /// After the frame: the number pad under a tapped value field, and no system keyboard for a
 /// field that hasn't been tapped, while the app is used with a finger or a pen.
 pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
     let mut s = ctx.data(|data| data.get_temp::<State>(state_id())).unwrap_or_default();
-    let by_hand = matches!(app.pointers.latest(), Some((Source::Touch | Source::Pen, _)));
+    // A phone's host reports no pointer sources, and everything there is by hand.
+    let by_hand = app.mobile.on || matches!(app.pointers.latest(), Some((Source::Touch | Source::Pen, _)));
     let focused = ctx.memory(|memory| memory.focused());
     s.tapped = s.tapped.filter(|id| Some(*id) == focused);
     s.keyboard = s.keyboard.filter(|id| Some(*id) == focused);
+    let from = ctx.data(|data| data.get_temp::<egui::Id>(next_id()));
+    if let (Some(from), Some(to)) = (from, focused)
+        && from != to
+    {
+        s.tapped = Some(to);
+        ctx.data_mut(|data| data.remove::<egui::Id>(next_id()));
+    }
     let mut pad = None;
     if let Some(id) = focused.filter(|_| by_hand) {
         // Not `read_response`: working out a response gives up the field's keyboard on a press
@@ -55,19 +89,34 @@ pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
         let tap = ctx.input(|i| (i.pointer.any_pressed() || i.pointer.any_released()).then(|| i.pointer.interact_pos()).flatten());
         if tap.zip(field).is_some_and(|(p, r)| r.contains(p)) {
             s.tapped = Some(id);
+            ctx.data_mut(|data| data.remove::<egui::Id>(hide_id()));
         }
-        let wants_pad = s.tapped == Some(id) && s.keyboard != Some(id) && crate::ui_kit::focused_value_field(ctx) == Some(id);
+        // A phone's pad opens by itself on a value field, but not for a move: the finger is for
+        // its arrows and rings, which the pad would cover.
+        let moving = matches!(app.dialog.as_ref().map(|d| &d.kind), Some(crate::dialogs::Kind::Move { .. }));
+        let by_itself = app.mobile.on && !moving && ctx.data(|data| data.get_temp::<egui::Id>(hide_id())) != Some(id);
+        let asked = s.tapped == Some(id) || by_itself;
+        let wants_pad = asked && s.keyboard != Some(id) && crate::ui_kit::focused_value_field(ctx) == Some(id);
         if let Some(field) = field.filter(|_| wants_pad) {
-            let (key, rect) = show_pad(ctx, field);
+            let (key, rect) = show_pad(app, ctx, field);
             pad = Some((rect, field));
             if key == Some(PadKey::Keyboard) {
                 s.keyboard = Some(id);
             }
             app.synthetic.extend(key.map(pad_events).unwrap_or_default());
         }
-        if s.tapped != Some(id) || pad.is_some() {
+        // On a phone a value field keeps to the pad (its Keyboard key, or none while hidden);
+        // any other field takes the system keyboard.
+        let padded = app.mobile.on && crate::ui_kit::focused_value_field(ctx) == Some(id) && s.keyboard != Some(id);
+        if (s.tapped != Some(id) && !app.mobile.on) || pad.is_some() || padded {
             ctx.output_mut(|o| o.ime = None);
         }
+    }
+    app.mobile.pad_gap = if pad.is_some() { 0 } else { app.mobile.pad_gap.saturating_add(1) };
+    if app.mobile.pad_gap > PAD_GAP {
+        app.mobile.pad_top = None;
+    } else if app.mobile.pad_top.is_some() && pad.is_none() {
+        ctx.request_repaint();
     }
     // While the pad shows, a press on it doesn't take the keyboard from the field; a press
     // anywhere else does, as egui's own rule would.
@@ -82,7 +131,7 @@ pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
         }
         _ => {}
     }
-    if let (Some((rect, field)), Some(id)) = (pad, focused)
+    if let (Some((rect, field)), Some(id)) = (pad.filter(|_| !(app.mobile.on && app.tool.is_some())), focused)
         && let Some(p) = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten())
         && !rect.contains(p)
         && !field.contains(p)
@@ -94,7 +143,7 @@ pub(crate) fn hold(app: &mut SolveApp, ctx: &egui::Context) {
 
 /// The pad under `field` (above it when there's no room below), kept on screen; the key tapped,
 /// and where the pad is.
-fn show_pad(ctx: &egui::Context, field: Rect) -> (Option<PadKey>, Rect) {
+fn show_pad(app: &mut SolveApp, ctx: &egui::Context, field: Rect) -> (Option<PadKey>, Rect) {
     let area = egui::Id::unique("sc_number_pad_area");
     let t = Tokens::get();
     let size = ctx.memory(|m| m.area_rect(area)).map_or(vec2(PAD_WIDTH, 8.0 * 44.0), |r| r.size());
@@ -103,11 +152,24 @@ fn show_pad(ctx: &egui::Context, field: Rect) -> (Option<PadKey>, Rect) {
     let below = field.bottom() + gap;
     let y = if below + size.y <= screen.bottom() { below } else { (field.top() - gap - size.y).max(screen.top()) };
     let x = field.left().min(screen.right() - size.x).max(screen.left());
-    let shown = Container::new(ctx, Surface::Popup).area(area).fixed_pos(Pos2::new(x, y)).order(egui::Order::Foreground).show(ctx, |ui| {
+    let (at, pivot) = if let Some(at) = app.mobile.pad_at.filter(|_| app.mobile.on) {
+        (at, egui::Align2::LEFT_TOP)
+    } else if app.mobile.on {
+        // A phone's pad stays put: the boxes it types into move as their values change.
+        let top = *app.mobile.pad_top.get_or_insert(field.center().y > screen.center().y);
+        crate::mobile::dock(app.mobile.pad_room(screen), top)
+    } else {
+        (Pos2::new(x, y), egui::Align2::LEFT_TOP)
+    };
+    let shown = Container::new(ctx, Surface::Popup).area(area).pivot(pivot).fixed_pos(at).order(egui::Order::Foreground).show(ctx, |ui| {
         let frame = Container::popup_frame(ui.style()).fill(t.dialog_body).inner_margin(t.space_4);
         Container::show_backing(ui, frame, |ui| {
             ui.set_width(PAD_WIDTH);
-            crate::ui_kit::number_pad(ui).0
+            let key = if app.mobile.on { crate::ui_kit::number_pad_without_units(ui).0 } else { crate::ui_kit::number_pad(ui).0 };
+            if app.mobile.on {
+                crate::mobile::pad_extras(app, ui);
+            }
+            key
         })
         .inner
     });

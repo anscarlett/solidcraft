@@ -606,6 +606,8 @@ fn live(app: &SolveApp, t: &Tool, e: Vec2, px: f64) -> Vec<(f64, Vec2)> {
 
 fn fmt(app: &SolveApp, label: &str, kind: ValueKind, v: f64) -> String {
     match kind {
+        // A phone names the unit on its pad's button, not in the box.
+        ValueKind::Angle if app.mobile.on => format!("{:.1}", v.to_degrees()),
         ValueKind::Angle => format!("{:.1} deg", v.to_degrees()),
         // A count rounds to a whole number; a ratio keeps its decimals (0.5, not 1).
         ValueKind::Unitless if label == "Rho" => {
@@ -713,9 +715,17 @@ fn boxes_now(t: &Tool) -> Vec<DimBox> {
 }
 
 /// Make the tool's boxes match its stage (new boxes when a point was placed, or a reference was picked).
+/// Whether the tool's boxes include a rectangle's angle now.
+fn has_angle_box(t: &Tool) -> bool {
+    t.angle_box && t.rotatable && t.pts.len() == 1 && matches!(t.cmd, "sketch.rectangle.two_point" | "sketch.rectangle.center")
+}
+
 pub fn sync(t: &mut Tool) {
     let stage = t.pts.len();
-    let want = boxes_now(t);
+    let mut want = boxes_now(t);
+    if has_angle_box(t) && !want.is_empty() {
+        want.push(DimBox::new("Angle", ValueKind::Angle));
+    }
     let labels_differ = t.dims.len() != want.len() || t.dims.iter().zip(&want).any(|(a, b)| a.label != b.label);
     if t.dims_stage != stage || labels_differ {
         if t.pts.len() == t.dims_stage.saturating_add(1)
@@ -748,6 +758,14 @@ pub fn sync(t: &mut Tool) {
             for old in before.iter().filter(|b| b.locked && b.label == "Offset") {
                 if t.dims.iter().all(|b| b.label != "Offset") && t.dim_history.iter().all(|b| b.label != "Offset") {
                     t.dim_history.push(old.clone());
+                }
+            }
+        }
+        // Turning the angle box on or off keeps the sizes already typed.
+        if t.angle_box && t.dims_stage == t.pts.len() {
+            for b in &mut t.dims {
+                if let Some(kept) = before.iter().find(|old| old.label == b.label && old.locked) {
+                    *b = kept.clone();
                 }
             }
         }
@@ -876,6 +894,11 @@ pub fn rounded_radius_value(app: &SolveApp, t: &Tool, a: Vec2, b: Vec2) -> Value
     }
 }
 
+/// The angle typed for a rectangle that can turn, which its preview shows at once.
+pub(crate) fn rectangle_angle(app: &SolveApp, t: &Tool) -> Option<f64> {
+    has_angle_box(t).then(|| locked(app, t, "Angle")).flatten()
+}
+
 /// A locked box value by label (for the polygon side count).
 pub fn locked_value(app: &SolveApp, t: &Tool, label: &str) -> Option<f64> {
     locked(app, t, label)
@@ -917,12 +940,23 @@ pub fn show(app: &mut SolveApp, ui: &mut egui::Ui, proj: &Proj) {
     }
     t.classic = app.preferences.construction_line_classic;
     t.arc_modes = app.preferences.sketch_arc_tangent_snap;
+    t.angle_box = app.mobile.on;
     sync(&mut t);
     let place = if t.dims.is_empty() { None } else { boxes(app, ui, proj, &mut t) };
     if t.classic {
         crate::sketch_construction::line_type_switch(ui, &mut t);
     }
     rectangle_switch(ui, &mut t);
+    // The box a pad button asked for, once it is there: it takes a frame or two to appear.
+    if let Some((label, tries)) = app.mobile.focus_box.take() {
+        if let Some(i) = t.dims.iter().position(|b| b.label == label) {
+            ui.ctx().memory_mut(|m| m.request_focus(box_id(i)));
+        }
+        if tries > 0 {
+            app.mobile.focus_box = Some((label, tries - 1));
+            ui.ctx().request_repaint();
+        }
+    }
     app.tool = Some(t);
     if let Some(p) = place {
         crate::tools::place(app, (p, None));
@@ -937,6 +971,11 @@ thread_local! {
 /// its switch while the app runs, else Fixed.
 pub(crate) fn last_rectangle_rotatable() -> bool {
     LAST_RECTANGLE_ROTATABLE.with(std::cell::Cell::get)
+}
+
+pub(crate) fn set_rotatable(t: &mut Tool, rotatable: bool) {
+    t.rotatable = rotatable;
+    LAST_RECTANGLE_ROTATABLE.with(|last| last.set(rotatable));
 }
 
 /// The 2-Point and Center Rectangle tools' Fixed/Can turn switch under the Width box (#21467). Can
@@ -967,8 +1006,7 @@ fn rectangle_switch(ui: &mut egui::Ui, t: &mut Tool) {
                     ..Default::default()
                 };
                 if crate::ui_kit::segmented(ui, &mut selected, &options, segments) {
-                    t.rotatable = selected == 1;
-                    LAST_RECTANGLE_ROTATABLE.with(|last| last.set(t.rotatable));
+                    set_rotatable(t, selected == 1);
                 }
             });
         });
@@ -984,7 +1022,13 @@ fn boxes(app: &SolveApp, ui: &mut egui::Ui, proj: &Proj, t: &mut Tool) -> Option
     let hover = t.hover.clone().or_else(|| t.pts.last().map(|(p, id)| (*p + Vec2::X, id.clone())));
     let e = shown(app, t, hover.as_ref()?);
     let px = 2.0 * app.cam.half_height() / f64::from(proj.rect.height().max(1.0));
-    let lv = radial_live(t, live(app, t, e, px));
+    let mut lv = radial_live(t, live(app, t, e, px));
+    // The angle's box sits under the width's; untyped, the rectangle is level.
+    if has_angle_box(t)
+        && let Some((_, at)) = lv.first().copied()
+    {
+        lv.push((0.0, at - Vec2::new(0.0, 34.0 * px)));
+    }
     // The 3-Point Arc's centre, a small cross while its third point is placed, in the arc's
     // tangent mode only. Only a marker: no geometry is added (#20719).
     if t.cmd == "sketch.arc.three_point"
@@ -1008,6 +1052,8 @@ fn boxes(app: &SolveApp, ui: &mut egui::Ui, proj: &Proj, t: &mut Tool) -> Option
         }
         crate::scenario::publish_count("arc_centre_guides", guides.len() as f64);
     }
+    // A finger on a box is how it is typed into: boxes that moved off it could never be tapped.
+    let pointer = ui.ctx().pointer_latest_pos().filter(|_| !app.mobile.on);
     let focus = std::mem::take(&mut t.dims_focus);
     // Egui processes ordinary Tab navigation before these floating text edits are drawn.
     // Remember the box that owned the keyboard and restore a focus within this tool after
@@ -1070,7 +1116,7 @@ fn boxes(app: &SolveApp, ui: &mut egui::Ui, proj: &Proj, t: &mut Tool) -> Option
     // those anchors when a border or panel leaves no room at the preferred position.
     let rectangle_positions = if matches!(t.cmd, "sketch.rectangle.two_point" | "sketch.rectangle.center" | "sketch.rectangle.rounded") {
         let anchors: Option<Vec<_>> = lv.iter().map(|(_, at)| proj.to_screen(plane.to_world(*at)).map(|p| p + vec2(-34.0, -11.0))).collect();
-        anchors.map(|anchors| rectangle_input_positions(&anchors, &sizes, view, ui.ctx().pointer_latest_pos()))
+        anchors.map(|anchors| rectangle_input_positions(&anchors, &sizes, view, pointer))
     } else {
         None
     };
@@ -1082,7 +1128,7 @@ fn boxes(app: &SolveApp, ui: &mut egui::Ui, proj: &Proj, t: &mut Tool) -> Option
             .unwrap_or_else(|| t.pts.iter().map(|p| p.0).chain(std::iter::once(e)).collect());
         let points: Vec<_> = corners.iter().filter_map(|p| proj.to_screen(plane.to_world(*p))).collect();
         let bounds = egui::Rect::from_points(&points);
-        bounds.is_finite().then(|| polygon_input_positions(bounds, &sizes, view, tk.space_8, ui.ctx().pointer_latest_pos()))
+        bounds.is_finite().then(|| polygon_input_positions(bounds, &sizes, view, tk.space_8, pointer))
     } else {
         None
     };
@@ -1092,7 +1138,7 @@ fn boxes(app: &SolveApp, ui: &mut egui::Ui, proj: &Proj, t: &mut Tool) -> Option
         .map(|i| {
             let (_, at) = lv.get(i).copied()?;
             let sp = proj.to_screen(plane.to_world(at))?;
-            Some(in_view(sp + vec2(-34.0, -11.0), view, ui.ctx().pointer_latest_pos()))
+            Some(in_view(sp + vec2(-34.0, -11.0), view, pointer))
         })
         .collect();
     let apart = apart(&anchored, view);
@@ -1106,7 +1152,7 @@ fn boxes(app: &SolveApp, ui: &mut egui::Ui, proj: &Proj, t: &mut Tool) -> Option
             if !start.is_finite() || !end.is_finite() || !(end - start).length().is_finite() {
                 return None;
             }
-            Some(line_inputs_off_pointer([start, end], &sizes, view, tk.space_8, ui.ctx().pointer_latest_pos()))
+            Some(line_inputs_off_pointer([start, end], &sizes, view, tk.space_8, pointer))
         })
     } else {
         None
@@ -1229,7 +1275,7 @@ fn boxes(app: &SolveApp, ui: &mut egui::Ui, proj: &Proj, t: &mut Tool) -> Option
                 .or(rectangle_positions.as_ref())
                 .and_then(|positions| positions.get(i).copied())
                 .or(apart.get(i).copied().flatten())
-                .unwrap_or_else(|| in_view(sp + vec2(-34.0, -11.0), view, ui.ctx().pointer_latest_pos()))
+                .unwrap_or_else(|| in_view(sp + vec2(-34.0, -11.0), view, pointer))
         });
         // Background: under Preferences and Report a bug (#9016), like canvas value boxes.
         Container::new(ui.ctx(), Surface::Canvas).area(egui::Id::unique(("sc_dim_area", i))).fixed_pos(pos).order(egui::Order::Background).show(

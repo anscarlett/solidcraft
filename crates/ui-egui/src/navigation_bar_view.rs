@@ -162,12 +162,12 @@ fn selected(app: &SolveApp, id: &str) -> bool {
 }
 
 /// A sketch is always drawn orthographic, so the projection controls stay inert until it ends (#2144).
-fn projection_locked(app: &SolveApp) -> bool {
+pub(crate) fn projection_locked(app: &SolveApp) -> bool {
     crate::sketch_view::active_sketch(app).is_some()
 }
 
 /// #6143 will replace this single compatibility path with a registered command.
-fn toggle_projection(app: &mut SolveApp) {
+pub(crate) fn toggle_projection(app: &mut SolveApp) {
     if !projection_locked(app) {
         set_projection(app, !app.perspective_view());
     }

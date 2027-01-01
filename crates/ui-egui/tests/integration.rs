@@ -28,6 +28,8 @@ mod dialog_chip_hover;
 mod disclosure_render;
 #[path = "joint_move_render.rs"]
 mod joint_move_render;
+#[path = "mobile.rs"]
+mod mobile;
 #[path = "orbit_empty_space_pivot.rs"]
 mod orbit_empty_space_pivot;
 #[path = "parameter_enter.rs"]
