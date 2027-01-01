@@ -11130,7 +11130,7 @@ fn show_view(app: &mut SolveApp, ui: &mut egui::Ui) {
         crate::occurrence_rotate::end(app);
     }
     let input =
-        if flat { crate::dialogs_sheet::navigate(app, ui, rect, &resp) } else { crate::navigation::handle(app, ui, rect, &resp, NavCaps::MODEL) };
+        if flat { crate::dialogs_sheet::navigate(app, ui, rect, &resp) } else { crate::navigation::handle(app, ui, rect, &resp, model_caps(app)) };
     // The face under a still pointer keeps its highlight while the view moves under it
     // (#2130); a mouse drag owns the pointer instead, and its hover goes off.
     let hover_frozen = crate::navigation::hover_is_frozen(&input, app);
@@ -15147,7 +15147,16 @@ fn axis_center(app: &SolveApp, rect: Rect) -> Pos2 {
 /// How far the signed-axis compass is lifted inside its reserved box.
 pub(crate) const AXIS_CENTER_LIFT: f32 = 4.0;
 
+/// The modelling viewport's camera: no turning while a phone's view is locked.
+fn model_caps(app: &SolveApp) -> NavCaps {
+    NavCaps { orbit: !app.mobile.view.locked, ..NavCaps::MODEL }
+}
+
 fn compass_enabled(app: &SolveApp) -> bool {
+    // A phone has its view cube instead.
+    if app.mobile.on {
+        return false;
+    }
     let views = &app.docs.views;
     app.viewport.compass_view.and_then(|id| views.get(id)).unwrap_or_else(|| views.active()).compass
 }

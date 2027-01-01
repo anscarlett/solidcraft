@@ -220,6 +220,7 @@ pub struct State {
     pub(crate) pad_gap: u8,
     /// The move in hand on the axes over the selection.
     pub(crate) axes: crate::mobile_axes::State,
+    pub(crate) view: crate::mobile_view::State,
     /// The tool group shown in the bottom bar.
     group: usize,
     /// The last tools used, newest first: in the model, then in a sketch.
@@ -755,6 +756,13 @@ pub(crate) fn show(app: &mut SolveApp, ctx: &egui::Context) {
                 }
             }
             essentials(app, ctx, window);
+            if !app.home.open && !crate::dialogs_sheet::flat_active(app) {
+                let mut room = app.mobile.room(window);
+                if app.mobile.pinned(Bar::Right) {
+                    room.max.x -= app.mobile.extent(Bar::Right, window);
+                }
+                crate::mobile_view::show(app, ctx, room);
+            }
         }
         Some(bar) => {
             // A tap or a drag on the model closes the bar, and doesn't reach the model.

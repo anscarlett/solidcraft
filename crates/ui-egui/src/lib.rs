@@ -206,6 +206,7 @@ pub mod mesh_units;
 pub mod messages;
 pub mod mobile;
 mod mobile_axes;
+mod mobile_view;
 pub(crate) mod model_annotations;
 pub(crate) mod model_gdt;
 pub(crate) mod model_notes;
